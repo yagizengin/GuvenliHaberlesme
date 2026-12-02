@@ -1,18 +1,22 @@
 package com.ktu.haberlesme.server;
 
-import java.io.BufferedReader;
-import java.io.BufferedWriter;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.OutputStreamWriter;
+import java.net.ProtocolException;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+
+import com.ktu.haberlesme.protocol.Frame;
+import com.ktu.haberlesme.protocol.FrameCodec;
+import com.ktu.haberlesme.protocol.MessageType;
+import com.ktu.haberlesme.protocol.TextPayload;
 
 public class ClientHandler implements Runnable {
     private final Socket client;
     private final ClientRegistry registry;
 
-    private BufferedWriter writer;
+    private DataOutputStream writer;
     private String clientId;    
 
     public ClientHandler(Socket client, ClientRegistry registry) {
@@ -22,37 +26,20 @@ public class ClientHandler implements Runnable {
     
     @Override
     public void run() {
-        try(Socket socket = client;
-            BufferedReader reader = new BufferedReader(
-                new InputStreamReader(
-                    socket.getInputStream(),
-                    StandardCharsets.UTF_8
-                )
-            );
-            BufferedWriter output = new BufferedWriter(
-                new OutputStreamWriter(
-                    socket.getOutputStream(),
-                    StandardCharsets.UTF_8
-                )
-            )
-        ){
-            writer = output;
+        try (Socket socket = client){
+            var reader = new DataInputStream(socket.getInputStream());
+            writer = new DataOutputStream(socket.getOutputStream());
 
-            if(!registerClient(reader)){
-                return;
-            }
+            if(!registerClient(reader)) return;
 
-            String line;
-
-            while ( ((line = reader.readLine()) != null) ) {
-                if(line.equals("QUIT")){
-                    break;
-                }
-
-                handleMessage(line);
+            Frame frame;
+            while ((frame = FrameCodec.read(reader)) != null) {
+                if(frame.type() == MessageType.QUIT && frame.payload().length == 0) break;
                 
+                if(frame.type() == MessageType.TEXT) handleText(frame);
+                else sendUtf8(MessageType.ERROR, "EXPECTED_TEXT");
             }
-
+            
         } catch(IOException e){
             System.err.println("Client connection failed: " + e.getMessage());
         } finally {
@@ -61,69 +48,68 @@ public class ClientHandler implements Runnable {
         }
     }
 
-    private boolean registerClient(BufferedReader reader) throws IOException {
-        String line = reader.readLine();
+    private boolean registerClient(DataInputStream reader) throws IOException {
+        Frame hello = FrameCodec.read(reader);
 
-        if(line == null) return false;
-
-        if(!line.startsWith("HELLO|")) {
-            send("ERROR|EXPECTED_HELLO");
+        if(hello == null) return false;
+        if(hello.type() != MessageType.HELLO){
+            sendUtf8(MessageType.ERROR, "EXPECTED_HELLO");
             return false;
         }
 
-        clientId = line.substring(6);
+        clientId = new String(hello.payload(), StandardCharsets.UTF_8);
 
         if(!clientId.matches("[A-Za-z0-9_-]{1,32}")){
-            send("ERROR|INVALID_CLIENT_ID");
+            sendUtf8(MessageType.ERROR, "INVALID_CLIENT_ID");
             return false;
         }
 
         synchronized (this) {
             if(!registry.register(clientId, this)){
-                send("ERROR|ID_ALREADY_USED");
+                sendUtf8(MessageType.ERROR, "ID_ALREADY_USED");
                 return false;
             }
 
-            send("WELCOME|" + clientId);
+            sendUtf8(MessageType.WELCOME, clientId);
         }
 
         System.out.println("Registered: " + clientId);
         return true;
     }
 
-    public synchronized void send(String message) throws IOException {
-        writer.write(message);
-        writer.newLine();
-        writer.flush();
+    public synchronized void send(Frame frame) throws IOException {
+        FrameCodec.write(writer, frame);
     }
 
-    private void handleMessage(String line) throws IOException {
-        String[] parts = line.split("\\|", 3);
+    private void sendUtf8(MessageType type, String payload) throws IOException{
+        send(new Frame(type, payload.getBytes(StandardCharsets.UTF_8)));
+    }
 
-        if(parts.length != 3 || !parts[0].equals("TEXT")){
-            send("ERROR|EXPECTED_TEXT");
+    private void handleText(Frame frame) throws IOException {
+        TextPayload incoming;
+        try{
+            incoming = TextPayload.decode(frame.payload());
+        } catch (ProtocolException e) {
+            sendUtf8(MessageType.ERROR, "EXCPECTED_TEXT");
+            return;
+        }
+        
+        ClientHandler recipent = registry.find(incoming.id());
+        if(recipent == null || recipent == this) {
+            sendUtf8(MessageType.ERROR, "RECIPENT_NOT_AVAILABLE");
             return;
         }
 
-        String recipientId = parts[1];
-        String text = parts[2];
+        System.out.println("[" + clientId + "->" + incoming.id() + "] " + incoming.text());
 
-        ClientHandler recipient = registry.find(recipientId);
-
-        if(recipient == null || recipient == this){
-            send("ERROR|RECIPIENT_NOT_AVAILABLE");
-            return ;
-        }
-
-        System.out.println("[" + clientId + " -> " + recipientId + "] " + text);
-
-        try {
-            recipient.send("FROM|" + clientId + "|" + text);
+        var outgoing = new TextPayload(clientId, incoming.text());
+        try{
+            recipent.send(new Frame(MessageType.FROM, outgoing.encode()));
         } catch (IOException e) {
-            send("ERROR|FORWARD_FAILED");
+            sendUtf8(MessageType.ERROR, "FORWARD_FAILED");
         }
 
 
     }
-    
+
 }
