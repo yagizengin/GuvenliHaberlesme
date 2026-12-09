@@ -90,13 +90,13 @@ public class ClientHandler implements Runnable {
         try{
             incoming = TextPayload.decode(frame.payload());
         } catch (ProtocolException e) {
-            sendUtf8(MessageType.ERROR, "EXCPECTED_TEXT");
+            sendUtf8(MessageType.ERROR, "EXPECTED_TEXT");
             return;
         }
         
-        ClientHandler recipent = registry.find(incoming.id());
-        if(recipent == null || recipent == this) {
-            sendUtf8(MessageType.ERROR, "RECIPENT_NOT_AVAILABLE");
+        ClientHandler recipient = registry.find(incoming.id());
+        if(recipient == null || recipient == this) {
+            sendUtf8(MessageType.ERROR, "RECIPIENT_NOT_AVAILABLE");
             return;
         }
 
@@ -104,7 +104,7 @@ public class ClientHandler implements Runnable {
 
         var outgoing = new TextPayload(clientId, incoming.text());
         try{
-            recipent.send(new Frame(MessageType.FROM, outgoing.encode()));
+            recipient.send(new Frame(MessageType.FROM, outgoing.encode()));
         } catch (IOException e) {
             sendUtf8(MessageType.ERROR, "FORWARD_FAILED");
         }

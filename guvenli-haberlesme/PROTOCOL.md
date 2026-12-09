@@ -1,6 +1,8 @@
 # Haberleşme Protokolü
 
-## Sürüm 1.0 · Satır tabanlı protokol
+**Etkin sürüm 2.0.** Sunucu ve istemci, TCP portu 1881 üzerinden `FrameCodec` ile ikili çerçeve okur ve yazar.
+
+## Sürüm 1.0 · Satır tabanlı protokol tarihçesi
 
 **Tarih:** 03.11.2026
 
@@ -73,9 +75,9 @@ Yukarıdaki ilk üç hatada bağlantı kapatılır. Diğerlerinde bağlantı kul
 
 Bu sürümde dosya gönderimi ve şifreleme yoktur.
 
-## Sürüm 2.0 · İkili çerçeve taslağı
+## Sürüm 2.0 · İkili çerçeve
 
-`FrameCodec` bu çerçeve biçimini okuyup yazabiliyor. Sunucu bağlantıları şu anda 1.0 ile çalışıyor. 2.0 için sunucu ve istemci aynı ikili biçimi kullanmalı.
+`ClientHandler`, istemciden gelen `HELLO`, `TEXT` ve `QUIT` çerçevelerini `FrameCodec` ile okur. `WELCOME`, `FROM` ve `ERROR` çerçevelerini aynı biçimde yazar.
 
 ```text
 4 bayt uzunluk | 1 bayt sürüm | 1 bayt tür | içerik
@@ -100,4 +102,19 @@ Bu sürümde dosya gönderimi ve şifreleme yoktur.
 00 00 00 07 | 02 | 01 | 79 61 67 69 7A
 ```
 
-İlk denemede istemci `HELLO` gönderir, sunucu kaydı kabul ederse `WELCOME` döner.
+İstemci önce `HELLO` gönderir ve `WELCOME` yanıtını bekler. Başarılı bir `TEXT` isteğinde alıcıya `FROM` iletilir. Sunucu, gönderen kimliğini kayıtlı bağlantıdan alır. Boş içerikli `QUIT` geldiğinde sunucu bağlantıyı kapatır ve kullanıcı kaydını kaldırır.
+
+### v2 hata kodları
+
+`ERROR` çerçevesinin içeriği, tablodaki UTF-8 hata kodudur.
+
+| Hata kodu | Durum | Bağlantı |
+| --- | --- | --- |
+| `EXPECTED_HELLO` | İlk çerçeve bilinen bir türde ve `HELLO` dışında. | Kapanır. |
+| `INVALID_CLIENT_ID` | `HELLO` içindeki kimlik kurallara uymuyor. | Kapanır. |
+| `ID_ALREADY_USED` | Kimlik hâlihazırda kayıtlı. | Kapanır. |
+| `EXPECTED_TEXT` | Kayıttan sonra beklenmeyen tür, içerikli `QUIT` veya geçersiz `TEXT` alındı. | Açık kalır. |
+| `RECIPIENT_NOT_AVAILABLE` | Alıcı bağlı değil veya gönderen kendisini hedefledi. | Açık kalır. |
+| `FORWARD_FAILED` | `FROM` çerçevesi alıcıya yazılamadı. | Gönderenin bağlantısı açık kalır. |
+
+`FrameCodec` bilinmeyen tür, desteklenmeyen sürüm, geçersiz uzunluk veya yarım çerçeve tespit ederse okuma durur ve bağlantı kapanır. Soket koptuğunda hata yanıtı ulaşmayabilir.
