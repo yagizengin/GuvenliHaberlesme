@@ -1,0 +1,34 @@
+# Satir sonlari depoda her zaman LF tutulur. Windows'ta editor CRLF kaydetse
+# bile Git farki degisiklik saymaz ve commit'e LF olarak yazar.
+* text=auto
+
+*.java   text eol=lf
+*.xml    text eol=lf
+*.md     text eol=lf
+*.txt    text eol=lf
+*.json   text eol=lf
+*.yml    text eol=lf
+*.yaml   text eol=lf
+*.csv    text eol=lf
+*.properties text eol=lf
+*.sh     text eol=lf
+
+# Windows betikleri CRLF ister.
+*.bat    text eol=crlf
+*.cmd    text eol=crlf
+*.ps1    text eol=crlf
+
+# Ikili dosyalar: satir sonu donusumu ve metin farki uygulanmaz.
+*.pdf    binary
+*.pcap   binary
+*.pcapng binary
+*.png    binary
+*.jpg    binary
+*.jpeg   binary
+*.gif    binary
+*.jar    binary
+*.class  binary
+*.zip    binary
+*.docx   binary
+*.pptx   binary
+*.xlsx   binary
