@@ -21,3 +21,4 @@ Thumbs.db
 
 
 guvenli-haberlesme/src/main/java/com/ktu/haberlesme/server/testClient.java
+guvenli-haberlesme/src/main/java/com/ktu/haberlesme/protocol/testProtocol.java

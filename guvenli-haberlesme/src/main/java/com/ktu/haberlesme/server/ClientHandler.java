@@ -17,7 +17,8 @@ public class ClientHandler implements Runnable {
     private final ClientRegistry registry;
 
     private DataOutputStream writer;
-    private String clientId;    
+    private String clientId;
+    private boolean capabilitiesReceived;
 
     public ClientHandler(Socket client, ClientRegistry registry) {
         this.client = client;
@@ -37,6 +38,7 @@ public class ClientHandler implements Runnable {
                 if(frame.type() == MessageType.QUIT && frame.payload().length == 0) break;
                 
                 if(frame.type() == MessageType.TEXT) handleText(frame);
+                else if(frame.type() == MessageType.CAPABILITIES) handleCapabilities(frame);
                 else sendUtf8(MessageType.ERROR, "EXPECTED_TEXT");
             }
             
@@ -46,6 +48,16 @@ public class ClientHandler implements Runnable {
             registry.remove(clientId, this);
             System.out.println("Connection closed: " + client.getRemoteSocketAddress());
         }
+    }
+
+    private void handleCapabilities(Frame frame) throws IOException{
+        if(capabilitiesReceived || frame.payload().length != 1){
+            sendUtf8(MessageType.ERROR, "INVALID_CAPABILITIES");
+            return;
+        }
+        // TODO
+        send(new Frame(MessageType.CAPABILITIES, new byte[] {0x00}));
+        capabilitiesReceived = true;
     }
 
     private boolean registerClient(DataInputStream reader) throws IOException {
