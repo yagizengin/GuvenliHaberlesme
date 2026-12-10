@@ -4,6 +4,7 @@ import java.net.ProtocolException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -74,5 +75,32 @@ public record FileStartPayload(
         } catch (IllegalArgumentException e) {
             throw new ProtocolException(e.getMessage());
         }
+    }
+
+    public byte[] encode(){
+        byte[] peerBytes = peerId.getBytes(StandardCharsets.US_ASCII);
+        byte[] fileNameBytes = fileName.getBytes(StandardCharsets.UTF_8);
+
+        if(fileNameBytes.length < 1 || fileNameBytes.length > 255)
+            throw new IllegalArgumentException("Invalid File Name Length");
+        if(fileSize <= 0)
+            throw new IllegalArgumentException("Invalid File Size");
+        if(sha256.length != 32)
+            throw new IllegalArgumentException("Invalid SHA-256 Checksum Size");
+
+
+        ByteBuffer buffer = ByteBuffer.allocate(16 + 1 + peerBytes.length + Short.BYTES + fileNameBytes.length + Long.BYTES + 32);
+
+        buffer.putLong(transferId.getMostSignificantBits());
+        buffer.putLong(transferId.getLeastSignificantBits());
+        buffer.put((byte) peerBytes.length);
+        buffer.put(peerBytes);
+        buffer.putShort((short) fileNameBytes.length);
+        buffer.put(fileNameBytes);
+        buffer.putLong(fileSize);
+        buffer.put(sha256);
+
+
+        return buffer.array();
     }
 }
