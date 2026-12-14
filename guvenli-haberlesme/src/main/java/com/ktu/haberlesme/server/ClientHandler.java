@@ -13,12 +13,16 @@ import com.ktu.haberlesme.protocol.MessageType;
 import com.ktu.haberlesme.protocol.TextPayload;
 
 public class ClientHandler implements Runnable {
+    
     private final Socket client;
     private final ClientRegistry registry;
-
+    
     private DataOutputStream writer;
     private String clientId;
+
+    static final byte serverCapabilities = 0x00;
     private boolean capabilitiesReceived;
+    private byte acceptedCapabilities = 0x00;
 
     public ClientHandler(Socket client, ClientRegistry registry) {
         this.client = client;
@@ -50,14 +54,19 @@ public class ClientHandler implements Runnable {
         }
     }
 
-    private void handleCapabilities(Frame frame) throws IOException{
+    private synchronized void handleCapabilities(Frame frame) throws IOException{
         if(capabilitiesReceived || frame.payload().length != 1){
             sendUtf8(MessageType.ERROR, "INVALID_CAPABILITIES");
             return;
         }
-        // TODO
-        send(new Frame(MessageType.CAPABILITIES, new byte[] {0x00}));
+        acceptedCapabilities = (byte) (serverCapabilities & frame.payload()[0]);
+        send(new Frame(MessageType.CAPABILITIES, new byte[] {acceptedCapabilities}));
         capabilitiesReceived = true;
+    }
+
+    private synchronized boolean supportsPdf(){
+        if(capabilitiesReceived && (acceptedCapabilities & 0x01) == 0x01) return true;
+        return false;
     }
 
     private boolean registerClient(DataInputStream reader) throws IOException {
