@@ -1,6 +1,8 @@
 // \Nealyen
 package com.ktu.haberlesme.client;
 
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
 import java.io.Closeable;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -44,8 +46,11 @@ public class TcpClient implements Closeable {
         socket = new Socket(host, port);
 
         try {
-            in = new DataInputStream(socket.getInputStream());
-            out = new DataOutputStream(socket.getOutputStream());
+            // Küçük çerçeveler beklemeden gitsin (Nagle kapalı) , ölçüm için gerekli kisim
+            socket.setTcpNoDelay(true);
+            // FrameCodec.write her çerçeveden sonra zaten flush yaptığı için mesajlar tamponda kalmaz
+            in = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
+            out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
             clientId = register(id);
         } catch (IOException | RuntimeException e) {
             socket.close();
