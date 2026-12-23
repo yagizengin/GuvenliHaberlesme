@@ -15,7 +15,7 @@ import com.ktu.haberlesme.protocol.FileStartPayload;
 public class PdfReceiver implements AutoCloseable{
     
     private final FileStartPayload start;
-    private Path tempPath;
+    private final Path tempPath;
     private int nextChunkIndex = 0;
     private long bytesReceived = 0;
 
@@ -27,6 +27,7 @@ public class PdfReceiver implements AutoCloseable{
     @Override
     public void close() throws IOException {
         Files.deleteIfExists(tempPath);
+        //TODO: LOGGER Geçici dosya temizliği tamamlandı, aktarım UUID'si
     }
 
     public Path temporaryFile(){
@@ -37,7 +38,7 @@ public class PdfReceiver implements AutoCloseable{
         if(!start.transferId().equals(chunk.transferId()))
             throw new ProtocolException("Transfer ID does not match");
         if(chunk.chunkIndex() != nextChunkIndex)
-            throw new ProtocolException("Unexcpected chunk index");
+            throw new ProtocolException("Unexpected chunk index");
 
         byte[] data = chunk.data();
         if(data.length > start.fileSize() - bytesReceived)
@@ -59,6 +60,7 @@ public class PdfReceiver implements AutoCloseable{
         try {
             digest = MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException e) {
+            //TODO: LOGGER SHA-256 kullanılamıyor
             throw new IllegalStateException("SHA-256 is unavailable");
         }
 

@@ -10,6 +10,7 @@ public class Main {
         try{
             server.start();
         } catch(IOException e){
+            //TODO: LOGGER Sunucu hatası
             System.err.println("Server failed: " + e.getMessage());
         }
 

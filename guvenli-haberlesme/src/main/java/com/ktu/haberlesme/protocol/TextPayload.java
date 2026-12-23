@@ -28,12 +28,12 @@ public record TextPayload(String id, String text) {
     public static TextPayload decode(byte[] payload) throws ProtocolException {
         if(payload.length < 2) throw new ProtocolException("Missing ID");
 
-        int idLenght = Byte.toUnsignedInt(payload[0]);
-        int textStart = 1 + idLenght;
-        if(idLenght < 1 || idLenght > 32 || textStart > payload.length)
-            throw new ProtocolException("Invalid ID Lenght");
+        int idLength = Byte.toUnsignedInt(payload[0]);
+        int textStart = 1 + idLength;
+        if(idLength < 1 || idLength > 32 || textStart > payload.length)
+            throw new ProtocolException("Invalid ID length");
 
-        String id = new String(payload, 1, idLenght, StandardCharsets.US_ASCII);
+        String id = new String(payload, 1, idLength, StandardCharsets.US_ASCII);
 
         try {
             var textBytes = ByteBuffer.wrap(payload, textStart, payload.length - textStart);

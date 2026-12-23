@@ -16,7 +16,7 @@ public final class FrameCodec {
         byte[] payload = frame.payload();
         if(payload.length > MAX_LENGTH - HEADER_BYTES) throw new ProtocolException("Frame is too large");
 
-        // this is declared in the PROTOCOL.md 
+        // PROTOCOL.md'de belirtilen sekilde
         out.writeInt(HEADER_BYTES + payload.length); // Length (4 bytes)
         out.writeByte(VERSION); // Version (1 byte)
         out.writeByte(frame.type().getCode()); // Type (1 byte)
@@ -28,10 +28,10 @@ public final class FrameCodec {
         int firstByte = in.read();
         if(firstByte == -1) return null;
 
-        // reconstruct the length from first 4 bytes
+        // 4 bayttan integeri yarat
         int length = (firstByte << 24) | (in.readUnsignedByte() << 16) | (in.readUnsignedByte() << 8) | in.readUnsignedByte();
 
-        if(length < HEADER_BYTES || length > MAX_LENGTH) throw new ProtocolException("Invalid frame lenght" + length);
+        if(length < HEADER_BYTES || length > MAX_LENGTH) throw new ProtocolException("Invalid frame length: " + length);
 
         int version = in.readUnsignedByte();
         if(version != VERSION) throw new ProtocolException("Unsupported protocol version " + version);

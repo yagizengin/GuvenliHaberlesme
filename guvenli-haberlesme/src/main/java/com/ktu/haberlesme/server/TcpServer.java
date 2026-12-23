@@ -14,10 +14,12 @@ public class TcpServer {
 
     public void start() throws IOException {
         try (ServerSocket listener = new ServerSocket(port)){
+            //TODO: LOGGER Sunucu başlatıldı, dinlenen port
             System.out.println("Listening on port " + port);
             System.out.println("Waiting for a connection...");
             while(true){
                 Socket client = listener.accept();
+                //TODO: LOGGER Yeni TCP bağlantısı
                 System.out.println("Client connected: " + client.getRemoteSocketAddress());
 
                 ClientHandler handler = new ClientHandler(client, registry);

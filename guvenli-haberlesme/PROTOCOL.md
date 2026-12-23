@@ -1,6 +1,6 @@
 # Haberleşme Protokolü
 
-**Etkin sürüm 2.0.** Sunucu ve istemci, TCP portu 1881 üzerinden `FrameCodec` ile ikili çerçeve okur ve yazar.
+**TCP 1881 · Ağ sürümü 2.** Sunucu 2.1 PDF uzantısını destekler. Dosya aktarımı yalnız yetenek bildirimiyle etkinleşir. Temel v2 istemcileri metin göndermeyi sürdürebilir.
 
 ## Sürüm 1.0 · Satır tabanlı protokol tarihçesi
 
@@ -121,7 +121,7 @@ Bu sürümde dosya gönderimi ve şifreleme yoktur.
 
 ## Sürüm 2.1 · PDF aktarımı uzantısı
 
-Bu bölüm planlanan şifresiz PDF akışını tanımlar. 2.1 belge revizyonudur. Ağda sürüm baytı **`2` (`0x02`)** ve yukarıdaki ikili çerçeve başlığı kullanılır. `HELLO`, `WELCOME`, `TEXT`, `FROM`, `ERROR` ve `QUIT` kendi v2 biçimleriyle çalışır.
+Bu bölüm şifresiz PDF akışını tanımlar. 2.1 belge revizyonudur. Ağda sürüm baytı **`2` (`0x02`)** ve yukarıdaki ikili çerçeve başlığı kullanılır. `HELLO`, `WELCOME`, `TEXT`, `FROM`, `ERROR` ve `QUIT` kendi v2 biçimleriyle çalışır.
 
 ### Yeni mesaj türleri
 
@@ -210,6 +210,8 @@ Bu kodlar mevcut 5 numaralı `ERROR` çerçevesinin UTF-8 içeriğidir. Dosya ha
 | `FORWARD_FAILED` | Dosya çerçevesi alıcının soketine yazılamadı. |
 
 `FILE_START` reddedildiğinde sunucu o aktarım kimliği için yolda olan `FILE_CHUNK` ve `FILE_END` çerçevelerini tüketip atar. Gönderen dosya hatasını alınca aynı aktarım kimliğiyle göndermeyi durdurur. Reddedilen kimlik bilgisi `FILE_END` veya bir sonraki `FILE_START` ile temizlenir. Başlamış bir aktarım hata veya kesintiyle sonlanırsa yarım dosya temizlenir.
+
+**Sunucuda yükleme zaman aşımı.** Mevcut sunucu, kabul edilen `FILE_START` veya son yazılan parçadan itibaren varsayılan olarak 120 saniye bekler. Bu sürede yeni parça ya da `FILE_END` gelmezse geçici dosyayı siler ve gönderene `INVALID_FILE_TRANSFER` gönderir. Sohbet açık kalır. Bu süre yerel sunucu ayarıdır.
 
 ### Birlikte doğrulama
 

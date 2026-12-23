@@ -20,9 +20,7 @@ public record FileStartPayload(
             throw new IllegalArgumentException("Invalid peer ID");
         }
         Objects.requireNonNull(transferId, "transferId");
-        Objects.requireNonNull(peerId, "peerId");
         Objects.requireNonNull(fileName, "fileName");
-        Objects.requireNonNull(fileSize, "fileSize");
         Objects.requireNonNull(sha256, "sha256");
 
     }
@@ -38,12 +36,12 @@ public record FileStartPayload(
         if(buffer.remaining() < 61) throw new ProtocolException("Invalid payload size");
         UUID transferId = new UUID(buffer.getLong(), buffer.getLong());
 
-        int idLenght = Byte.toUnsignedInt(buffer.get());
-        if(idLenght < 1 || idLenght > 32 || buffer.remaining() < idLenght){
-            throw new ProtocolException("Invalid ID Lenght");
+        int idLength = Byte.toUnsignedInt(buffer.get());
+        if(idLength < 1 || idLength > 32 || buffer.remaining() < idLength + Short.BYTES){
+            throw new ProtocolException("Invalid ID length");
         }
-        byte[] idBytes = new byte[idLenght];
-        buffer.get(idBytes, 0, idLenght);
+        byte[] idBytes = new byte[idLength];
+        buffer.get(idBytes);
         String id = new String(idBytes, StandardCharsets.US_ASCII); // consturctorda kontrol edildigi icin bir daha ascii decoder kullanmadim
 
         int fileNameLength = Short.toUnsignedInt(buffer.getShort());

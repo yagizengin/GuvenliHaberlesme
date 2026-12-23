@@ -9,7 +9,6 @@ public record FileChunkPayload(UUID transferId, int chunkIndex, byte[] data) {
 
     public FileChunkPayload {
         Objects.requireNonNull(transferId, "transferId");
-        Objects.requireNonNull(chunkIndex, "chunkIndex");
         Objects.requireNonNull(data, "data");
     }   
 
