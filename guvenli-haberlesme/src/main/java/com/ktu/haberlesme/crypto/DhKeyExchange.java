@@ -8,10 +8,11 @@ import java.security.KeyPairGenerator;
 import java.security.PrivateKey;
 import java.security.PublicKey;
 
-import javax.crypto.SecretKey;
 import javax.crypto.interfaces.DHPrivateKey;
 import javax.crypto.interfaces.DHPublicKey;
 import javax.crypto.spec.DHParameterSpec;
+
+import com.ktu.haberlesme.crypto.KeyExchangeMetrics.Method;
 
 public final class DhKeyExchange {
     // RFC 3526, section 3: 2048-bit MODP Group 14.
@@ -48,13 +49,13 @@ public final class DhKeyExchange {
         return key;
     }
 
-    public static SecretKey deriveAesKey(PrivateKey ownKey, PublicKey peerKey)
+    public static SessionKeys deriveSessionKeys(PrivateKey ownKey, PublicKey peerKey)
             throws GeneralSecurityException {
         if (!(ownKey instanceof DHPrivateKey dhKey) || !matchesGroup(dhKey.getParams())) {
             throw new InvalidKeyException("Expected a DH Group 14 private key");
         }
         validatePublicKey(peerKey);
-        return KeyUtils.agree("DiffieHellman", "DH-2048", ownKey, peerKey);
+        return KeyUtils.agree("DiffieHellman", Method.DH_2048, ownKey, peerKey);
     }
 
     private static void validatePublicKey(PublicKey key) throws InvalidKeyException {

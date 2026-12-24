@@ -50,7 +50,7 @@ class KeyExchangeTest {
 
     @ParameterizedTest
     @EnumSource(Method.class)
-    void bothSidesDeriveTheSame16ByteKey(Method method) throws Exception {
+    void bothSidesDeriveTheSameThreeKeys(Method method) throws Exception {
         KeyExchange exchange = KeyExchange.forMethod(method);
         assertEquals(method, exchange.method());
 
@@ -60,6 +60,10 @@ class KeyExchangeTest {
         assertEquals(method, result.client().method());
         assertEquals(16, result.client().aesKey().length);
         assertArrayEquals(result.server().aesKey(), result.client().aesKey());
+        assertEquals(32, result.client().recordHmacKey().length);
+        assertArrayEquals(result.server().recordHmacKey(), result.client().recordHmacKey());
+        assertEquals(32, result.client().confirmKey().length);
+        assertArrayEquals(result.server().confirmKey(), result.client().confirmKey());
     }
 
     @ParameterizedTest
@@ -106,6 +110,8 @@ class KeyExchangeTest {
             return;
         }
         assertFalse(Arrays.equals(result.server().aesKey(), result.client().aesKey()));
+        assertFalse(Arrays.equals(result.server().recordHmacKey(), result.client().recordHmacKey()));
+        assertFalse(Arrays.equals(result.server().confirmKey(), result.client().confirmKey()));
     }
 
     @Test
@@ -141,6 +147,8 @@ class KeyExchangeTest {
         MemoryChannel[] channels = MemoryChannel.pair(UnaryOperator.identity(), MemoryChannel::flipLastByte);
         Result result = run(KeyExchange.forMethod(Method.ML_KEM_768), channels);
         assertFalse(Arrays.equals(result.server().aesKey(), result.client().aesKey()));
+        assertFalse(Arrays.equals(result.server().recordHmacKey(), result.client().recordHmacKey()));
+        assertFalse(Arrays.equals(result.server().confirmKey(), result.client().confirmKey()));
     }
 
     @Test

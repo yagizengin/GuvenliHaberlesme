@@ -128,7 +128,7 @@ class KeyHelpersTest {
             byte[] encoded = EcdhKeyExchange.generateKeyPair().getPublic().getEncoded();
             encoded[encoded.length - 1] ^= 0x01;
             KeyPair own = EcdhKeyExchange.generateKeyPair();
-            assertThrows(GeneralSecurityException.class, () -> EcdhKeyExchange.deriveAesKey(
+            assertThrows(GeneralSecurityException.class, () -> EcdhKeyExchange.deriveSessionKeys(
                 own.getPrivate(), EcdhKeyExchange.decodePublicKey(encoded)));
         }
     }
@@ -141,8 +141,8 @@ class KeyHelpersTest {
             MlKemKeyExchange.Encapsulation capsule = MlKemKeyExchange.encapsulate(
                 MlKemKeyExchange.decodePublicKey(server.getPublic().getEncoded()));
             assertEquals(1088, capsule.ciphertext().length);
-            assertArrayEquals(capsule.aesKey().getEncoded(),
-                MlKemKeyExchange.decapsulate(server.getPrivate(), capsule.ciphertext()).getEncoded());
+            assertArrayEquals(capsule.sessionKeys().aesKey(),
+                MlKemKeyExchange.decapsulate(server.getPrivate(), capsule.ciphertext()).aesKey());
         }
 
         @Test

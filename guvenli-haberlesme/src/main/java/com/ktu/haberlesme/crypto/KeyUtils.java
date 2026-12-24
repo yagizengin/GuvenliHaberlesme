@@ -14,8 +14,13 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.HKDFParameterSpec;
 
+import com.ktu.haberlesme.crypto.KeyExchangeMetrics.Method;
+
 public final class KeyUtils {
     static final int AES_BYTES = 16;
+    static final int HMAC_BYTES = 32;
+    private static final int SALT_BYTES = 32;
+    private static final String INFO_PREFIX = "guvenli-haberlesme/v2.2/";
 
     private KeyUtils() {}
 
@@ -32,7 +37,7 @@ public final class KeyUtils {
             .generatePublic(new X509EncodedKeySpec(encoded));
     }
 
-    static SecretKey agree(String algorithm, String method, PrivateKey ownKey,
+    static SessionKeys agree(String algorithm, Method method, PrivateKey ownKey,
             PublicKey peerKey) throws GeneralSecurityException {
         // Kendi ozel anahtarimiz ve diger tarafin acik anahtari kullanilir.
         KeyAgreement agreement = KeyAgreement.getInstance(algorithm);
@@ -40,20 +45,41 @@ public final class KeyUtils {
         agreement.doPhase(peerKey, true);
         byte[] secret = agreement.generateSecret();
         try {
-            return deriveAesKey(secret, method);
+            return SessionKeys.fromSharedSecret(method, secret);
         } finally {
             Arrays.fill(secret, (byte) 0);
         }
     }
 
-    static SecretKey deriveAesKey(byte[] secret, String method)
+    static byte[] deriveAesKey(byte[] secret, Method method) throws GeneralSecurityException {
+        return derive(secret, method, "aes-128", AES_BYTES);
+    }
+
+    static byte[] deriveRecordHmacKey(byte[] secret, Method method)
             throws GeneralSecurityException {
-        // Iki taraf da ayni yontem etiketini kullanarak 16 bayt turetir.
-        byte[] info = ("guvenli-haberlesme/v2/" + method + "/AES-128")
-            .getBytes(StandardCharsets.UTF_8);
+        return derive(secret, method, "record-hmac", HMAC_BYTES);
+    }
+
+    static byte[] deriveConfirmKey(byte[] secret, Method method)
+            throws GeneralSecurityException {
+        return derive(secret, method, "key-confirm", HMAC_BYTES);
+    }
+
+    // HKDF-SHA-256. Farkli amac etiketleri ayni sirdan farkli anahtarlar uretir.
+    private static byte[] derive(byte[] secret, Method method, String purpose, int length)
+            throws GeneralSecurityException {
         var parameters = HKDFParameterSpec.ofExtract()
             .addIKM(secret)
-            .thenExpand(info, AES_BYTES);
-        return KDF.getInstance("HKDF-SHA256").deriveKey("AES", parameters);
+            .addSalt(new byte[SALT_BYTES])
+            .thenExpand(info(purpose, method), length);
+        return KDF.getInstance("HKDF-SHA256").deriveData(parameters);
+    }
+
+    // ASCII("guvenli-haberlesme/v2.2/" + amac) || 0x00 || yontem bayti
+    private static byte[] info(String purpose, Method method) {
+        byte[] label = (INFO_PREFIX + purpose).getBytes(StandardCharsets.US_ASCII);
+        byte[] info = Arrays.copyOf(label, label.length + 2);
+        info[info.length - 1] = method.id();
+        return info;
     }
 }

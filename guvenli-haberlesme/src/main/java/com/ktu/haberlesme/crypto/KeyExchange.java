@@ -11,7 +11,7 @@ import javax.crypto.SecretKey;
 import com.ktu.haberlesme.crypto.KeyExchangeMetrics.Method;
 
 /**
- * Secilen yontemle bir baglantinin AES-128 anahtarini kurar.
+ * Secilen yontemle bir baglantinin uc oturum anahtarini kurar.
  *
  * <p>Sinif soketi ve MessageType'i bilmez. Mesajlari {@link Channel} uzerinden
  * yollar. Sunucu ve istemci entegrasyonunda Channel, {@link Step#PUBLIC} icin
@@ -80,7 +80,7 @@ public interface KeyExchange {
             channel.send(Step.PUBLIC, pair.getPublic().getEncoded());
             byte[] encryptedKey = channel.receive(Step.DATA);
             SecretKey aesKey = RsaKeyExchange.decryptAesKey(encryptedKey, pair.getPrivate());
-            return SessionKeys.of(method(), aesKey);
+            return SessionKeys.fromRsaKey(aesKey);
         }
 
         @Override
@@ -89,7 +89,7 @@ public interface KeyExchange {
             PublicKey serverKey = RsaKeyExchange.decodePublicKey(channel.receive(Step.PUBLIC));
             SecretKey aesKey = KeyUtils.generateAesKey();
             channel.send(Step.DATA, RsaKeyExchange.encryptAesKey(aesKey, serverKey));
-            return SessionKeys.of(method(), aesKey);
+            return SessionKeys.fromRsaKey(aesKey);
         }
     }
 
@@ -107,7 +107,7 @@ public interface KeyExchange {
             KeyPair pair = DhKeyExchange.generateKeyPair();
             channel.send(Step.PUBLIC, pair.getPublic().getEncoded());
             PublicKey clientKey = DhKeyExchange.decodePublicKey(channel.receive(Step.PUBLIC));
-            return SessionKeys.of(method(), DhKeyExchange.deriveAesKey(pair.getPrivate(), clientKey));
+            return DhKeyExchange.deriveSessionKeys(pair.getPrivate(), clientKey);
         }
 
         @Override
@@ -116,7 +116,7 @@ public interface KeyExchange {
             PublicKey serverKey = DhKeyExchange.decodePublicKey(channel.receive(Step.PUBLIC));
             KeyPair pair = DhKeyExchange.generateKeyPair();
             channel.send(Step.PUBLIC, pair.getPublic().getEncoded());
-            return SessionKeys.of(method(), DhKeyExchange.deriveAesKey(pair.getPrivate(), serverKey));
+            return DhKeyExchange.deriveSessionKeys(pair.getPrivate(), serverKey);
         }
     }
 
@@ -134,7 +134,7 @@ public interface KeyExchange {
             KeyPair pair = EcdhKeyExchange.generateKeyPair();
             channel.send(Step.PUBLIC, pair.getPublic().getEncoded());
             PublicKey clientKey = EcdhKeyExchange.decodePublicKey(channel.receive(Step.PUBLIC));
-            return SessionKeys.of(method(), EcdhKeyExchange.deriveAesKey(pair.getPrivate(), clientKey));
+            return EcdhKeyExchange.deriveSessionKeys(pair.getPrivate(), clientKey);
         }
 
         @Override
@@ -143,7 +143,7 @@ public interface KeyExchange {
             PublicKey serverKey = EcdhKeyExchange.decodePublicKey(channel.receive(Step.PUBLIC));
             KeyPair pair = EcdhKeyExchange.generateKeyPair();
             channel.send(Step.PUBLIC, pair.getPublic().getEncoded());
-            return SessionKeys.of(method(), EcdhKeyExchange.deriveAesKey(pair.getPrivate(), serverKey));
+            return EcdhKeyExchange.deriveSessionKeys(pair.getPrivate(), serverKey);
         }
     }
 
@@ -161,7 +161,7 @@ public interface KeyExchange {
             KeyPair pair = MlKemKeyExchange.generateKeyPair();
             channel.send(Step.PUBLIC, pair.getPublic().getEncoded());
             byte[] ciphertext = channel.receive(Step.DATA);
-            return SessionKeys.of(method(), MlKemKeyExchange.decapsulate(pair.getPrivate(), ciphertext));
+            return MlKemKeyExchange.decapsulate(pair.getPrivate(), ciphertext);
         }
 
         @Override
@@ -170,7 +170,7 @@ public interface KeyExchange {
             PublicKey serverKey = MlKemKeyExchange.decodePublicKey(channel.receive(Step.PUBLIC));
             MlKemKeyExchange.Encapsulation result = MlKemKeyExchange.encapsulate(serverKey);
             channel.send(Step.DATA, result.ciphertext());
-            return SessionKeys.of(method(), result.aesKey());
+            return result.sessionKeys();
         }
     }
 }

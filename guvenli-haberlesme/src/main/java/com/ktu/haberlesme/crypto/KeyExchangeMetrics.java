@@ -10,7 +10,18 @@ public final class KeyExchangeMetrics {
     private KeyExchangeMetrics() {}
 
     public enum Method {
-        RSA_2048, DH_2048, ECDH, ML_KEM_768
+        RSA_2048(0x01), DH_2048(0x02), ECDH(0x03), ML_KEM_768(0x04);
+
+        private final byte id;
+
+        Method(int id) {
+            this.id = (byte) id;
+        }
+
+        /** KEY_START icerigindeki ve HKDF info degerindeki yontem bayti. */
+        public byte id() {
+            return id;
+        }
     }
 
     /**

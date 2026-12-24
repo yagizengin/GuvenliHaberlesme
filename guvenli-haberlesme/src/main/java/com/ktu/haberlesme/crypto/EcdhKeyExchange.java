@@ -12,7 +12,7 @@ import java.security.interfaces.ECKey;
 import java.security.spec.ECGenParameterSpec;
 import java.security.spec.ECParameterSpec;
 
-import javax.crypto.SecretKey;
+import com.ktu.haberlesme.crypto.KeyExchangeMetrics.Method;
 
 public final class EcdhKeyExchange {
     // Her iki taraf da ayni eliptik egriyi kullanir.
@@ -33,13 +33,13 @@ public final class EcdhKeyExchange {
         return key;
     }
 
-    public static SecretKey deriveAesKey(PrivateKey ownKey, PublicKey peerKey)
+    public static SessionKeys deriveSessionKeys(PrivateKey ownKey, PublicKey peerKey)
             throws GeneralSecurityException {
         ECParameterSpec expected = curveParameters();
         validateCurve(ownKey, expected);
         validateCurve(peerKey, expected);
-        // Ortak gizli degerden AES anahtari turetilir.
-        return KeyUtils.agree("ECDH", "ECDH-P256", ownKey, peerKey);
+        // Ortak gizli degerden uc oturum anahtari turetilir.
+        return KeyUtils.agree("ECDH", Method.ECDH, ownKey, peerKey);
     }
 
     private static ECParameterSpec curveParameters() throws GeneralSecurityException {

@@ -10,13 +10,15 @@ import java.util.Arrays;
 import javax.crypto.KEM;
 import javax.crypto.SecretKey;
 
+import com.ktu.haberlesme.crypto.KeyExchangeMetrics.Method;
+
 public final class MlKemKeyExchange {
     private static final String ALGORITHM = "ML-KEM-768";
 
     private MlKemKeyExchange() {}
 
-    // AES anahtari yerelde kalir. Karsi tarafa yalnizca ciphertext gider.
-    public record Encapsulation(SecretKey aesKey, byte[] ciphertext) {
+    // Oturum anahtarlari yerelde kalir. Karsi tarafa yalnizca ciphertext gider.
+    public record Encapsulation(SessionKeys sessionKeys, byte[] ciphertext) {
         public Encapsulation {
             // Dizi disaridan degistirilemesin diye kopyasi saklanir.
             ciphertext = ciphertext.clone();
@@ -42,22 +44,23 @@ public final class MlKemKeyExchange {
         KEM.Encapsulated result = KEM.getInstance(ALGORITHM)
             .newEncapsulator(peerKey)
             .encapsulate();
-        return new Encapsulation(deriveAesKey(result.key()), result.encapsulation());
+        return new Encapsulation(deriveSessionKeys(result.key()), result.encapsulation());
     }
 
-    public static SecretKey decapsulate(PrivateKey ownKey, byte[] ciphertext)
+    public static SessionKeys decapsulate(PrivateKey ownKey, byte[] ciphertext)
             throws GeneralSecurityException {
         // Alinan kapsulden ayni ortak gizli deger elde edilir.
         SecretKey secret = KEM.getInstance(ALGORITHM)
             .newDecapsulator(ownKey)
             .decapsulate(ciphertext);
-        return deriveAesKey(secret);
+        return deriveSessionKeys(secret);
     }
 
-    private static SecretKey deriveAesKey(SecretKey secret) throws GeneralSecurityException {
+    private static SessionKeys deriveSessionKeys(SecretKey secret)
+            throws GeneralSecurityException {
         byte[] secretBytes = secret.getEncoded();
         try {
-            return KeyUtils.deriveAesKey(secretBytes, ALGORITHM);
+            return SessionKeys.fromSharedSecret(Method.ML_KEM_768, secretBytes);
         } finally {
             Arrays.fill(secretBytes, (byte) 0);
         }
