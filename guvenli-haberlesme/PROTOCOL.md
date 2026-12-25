@@ -1,6 +1,6 @@
 # Haberleşme Protokolü
 
-**TCP 1881 · Ağ sürümü 2.** Sunucu 2.1 PDF uzantısını destekler. Dosya aktarımı yalnız yetenek bildirimiyle etkinleşir. Temel v2 istemcileri metin göndermeyi sürdürebilir.
+**TCP 1881 · Ağ sürümü 2.** Sunucu varsayılan olarak 2.2 güvenli oturumunu bekler. Şifresiz v2 metin ve 2.1 PDF için sunucuyu `--mode=plain` ile başlatın. İki modda da dosya aktarımı için yetenek bildirimi gerekir.
 
 ## Sürüm 1.0 · Satır tabanlı protokol tarihçesi
 
@@ -221,3 +221,80 @@ Bu kodlar mevcut 5 numaralı `ERROR` çerçevesinin UTF-8 içeriğidir. Dosya ha
 | Dosya desteğini bildiren iki istemci | 64 KiB'den büyük PDF aktarılır. Özgün dosyanın, sunucudaki geçici dosyanın ve alıcıdaki kopyanın SHA-256 özetleri eşleşir. |
 | Yanlış sıra veya özet | Parçalar alıcıya aktarılmaz. Yarım dosya temizlenir ve metin sohbeti sürer. |
 | Aktarım sırasında soket kapanması | Yarım dosya ve bağlantıya ait aktarım durumu temizlenir. |
+
+## Sürüm 2.2 · Güvenli oturum ve teslim onayı
+
+Belge sürümü 2.2, ağdaki sürüm baytı hâlâ `02`. Aşağıdaki akış yerel sunucu ve test istemcisiyle doğrulandı. Mevcut `TcpClient` yalnızca şifresiz metin akışını destekliyor.
+
+**Ekip incelemesi.** Varsayılan mod, 4096 baytlık açık anahtar sınırı, güvenli metinde UUID konumu, korumalı `QUIT`, hata yükleri ve yarım iletimde bağlantı kapatma bu uygulamanın tercihleri. Ekip teyidi bekleniyor.
+
+### Bağlantı
+
+Sunucu işlem başına tek mod kullanır. Argümansız veya `--mode=secure` ile güvenli çalışır. `--mode=plain` ile anahtar değişimi yapılmaz. Güvenli oturum başarısız olursa otomatik olarak şifresiz moda geçilmez.
+
+| Kod | Tür | Yük |
+| --- | --- | --- |
+| 11 | `KEY_START` | İstemciden yöntem baytı. `01` RSA-2048, `02` DH-2048, `03` ECDH P-256, `04` ML-KEM-768 |
+| 12 | `KEY_PUBLIC` | DER SubjectPublicKeyInfo, 1–4096 bayt |
+| 13 | `KEY_DATA` | RSA için 256 bayt veya ML-KEM için 1088 bayt |
+| 14 | `KEY_READY` | 16 bayt onay etiketi |
+| 15 | `DELIVERED` | Korumalı kaydın içinde 1 bayt tür ve 16 bayt UUID |
+
+1. İstemci `HELLO` yollar. Sunucu kimliği ayırır ve `WELCOME` döner. Aynı kimlik tekrar alınamaz. Sunucu bu aşamada güvenli bağlantıya başka kullanıcılardan veri yönlendirmez.
+2. İstemci `KEY_START` yollar. Örneğin RSA çerçevesi `00 00 00 03 02 0B 01`. Sunucu seçilen yöntemin `KEY_PUBLIC` çerçevesini yollar.
+3. İstemci RSA ve ML-KEM için `KEY_DATA`, DH ve ECDH için `KEY_PUBLIC` döner. `FrameChannel` yalnızca bu açık anahtar ve veri adımlarını taşır.
+4. Her iki taraf ilk beş çerçeveyi ağdaki sırayla, altı baytlık başlıkları dahil SHA-256 ile özetler. Bu değer `T`. İlk üç çerçeveyi bağlantı katmanı, son ikisini `FrameChannel` aynı `Transcript` nesnesine ekler.
+5. Önce istemci, ardından sunucu `KEY_READY` yollar. Etiket `HMAC-SHA-256(confirmKey, rol || T)` çıktısının ilk 16 baytıdır. İstemci rolü `01`, sunucu rolü `02`. İki onay çerçevesi özete girmez.
+6. Sunucu onayını yazınca yönlendirmeyi açar. İstemci sunucu onayını doğruladıktan sonra normal okuma döngüsüne geçer. Sunucuda bağlantı kabulünden kayıt bitişine kadar toplam 10 saniye vardır. Başarısızlıkta soket kapatılır, kimlik bırakılır ve oluşturulan oturum anahtarları silinir.
+
+Onay iki uçtaki anahtarların uyuştuğunu gösterir. Sunucunun kimliğini doğrulayacak imza veya sertifika yoktur. Bu sürüm dersin kontrollü ağı içindir.
+
+### Korumalı çerçeve
+
+Son onaydan sonra `CAPABILITIES`, `TEXT`, `FROM`, `FILE_*`, `DELIVERED`, `ERROR` ve `QUIT` için v2 başlığı açık kalır. Her bağlantıda kendi `SessionCrypto` nesnenizi kullanın. Gönderirken koruma ve sokete yazma işlemlerini aynı kilit altında yapın. Gelen çerçeveyi açtıktan sonra ilgili yükü çözümleyin.
+
+```text
+yük    = sıra (8) || IV (16) || şifreli veri (16'nın katı) || etiket (32)
+etiket = HMAC-SHA-256(recordHmacKey, başlık (6) || yön (1) || sıra || IV || şifreli veri)
+```
+
+- Tüm çok baytlı sayılar big-endian. Başlıkta uzunluk `2 + korumalı yük boyutu`. Yön yalnız etiket hesabına girer. İstemciden sunucuya `01`, sunucudan istemciye `02`.
+- Yönlerin sayaçları ayrı ayrı sıfırdan başlar. Manuel AES-128-CBC ve PKCS#7 kullanılır. Her kayıtta yeni rastgele IV üretilir. Alıcı HMAC ve sırayı doğruladıktan sonra şifreyi çözer.
+- Mantıksal yük en fazla 131.007 bayttır. Boş `QUIT` dahi dolgu ile 16 bayt şifreli veri taşır. PDF parçası 65.536 bayt kalır.
+- [Anahtar değişimi ve test vektörleri](KEY_EXCHANGE.md) belgesindeki kısa `Merhaba` örneği kayıt katmanını sınar. Uygulamadaki güvenli metin yüküne aşağıdaki UUID de girer.
+
+### Metin, PDF ve onay
+
+| Tür | Şifre çözülünce elde edilen baytlar |
+| --- | --- |
+| `TEXT`, `FROM` | UUID (16) ve arkasından mevcut `TextPayload` (kimlik uzunluğu, kimlik, UTF-8 metin) |
+| `FILE_START`, `FILE_CHUNK`, `FILE_END` | 2.1 ile aynı alanlar |
+| `DELIVERED` | `01` metin veya `02` PDF, arkasından UUID (16) |
+| `QUIT` | Boş |
+| `ERROR` | UTF-8 hata kodu. İlişkili kimlik varsa `KOD|TEXT|uuid` veya `KOD|PDF|uuid` |
+
+Gönderen özgün UUID üretir. Sunucu gönderen kimliğini kendi kaydından alır, alıcıya yeni UUID ile iletir ve alıcının oturumuyla yeniden şifreler. Aynı PDF'nin bütün parçaları ve son çerçevesi bu yeni UUID'yi kullanır. Metni işleyen veya PDF'yi doğrulayıp kaydeden alıcı yeni UUID ile onay yollar. Sunucu onayı yalnız doğru alıcı oturumu ve doğru tür için bir kez kabul eder. İlk gönderene onun özgün UUID'si döner. Onayın kendisine onay gönderilmez.
+
+Örneğin `bob` alıcısına `Merhaba` gönderen güvenli `TEXT` yükü şifrelenmeden önce şu sıradadır.
+
+```text
+00 11 22 33 44 55 46 77 88 99 AA BB CC DD EE FF   özgün UUID
+03 62 6F 62                                       3 bayt ve bob
+4D 65 72 68 61 62 61                              Merhaba
+```
+
+Sunucu son `FROM` veya `FILE_END` çerçevesini yazdıktan sonra 30 saniye bekler. Erken, mükerrer, yanlış oturuma veya türe ait onaylar yok sayılır. Gönderen ayrılırsa bekleyen kayıt temizlenir.
+
+Güvenli modda sunucu doğrulanmış PDF'yi açık olarak `~/.guvenli-haberlesme/received/` altında benzersiz adla saklar. Bu dizin `-Dpdf.directory=...` ile değiştirilebilir. İstemciden gelen dosya adı sunucuda yol olarak kullanılmaz. Şifresiz modda yalnızca geçici kopya tutulur. Alıcıya `FILE_START` yazıldıktan sonra yerel okuma yarıda kalırsa sunucu alıcı bağlantısını kapatır. İstemci her kopmada yarım dosyayı temizlemelidir.
+
+### Yeni hata davranışları
+
+| Hata | Sonuç |
+| --- | --- |
+| `MODE_MISMATCH`, `UNSUPPORTED_KEY_METHOD`, `KEY_EXCHANGE_FAILED`, `KEY_CONFIRM_FAILED` | Bağlantı kapanır. El sıkışması bitmeden hata açık gönderilir. |
+| `INVALID_SECURE_RECORD` | Mümkünse korumalı hata gönderilir ve bağlantı kapanır. |
+| `INVALID_DELIVERY_ACK` | Onay biçimi hatalı, bağlantı sürer. |
+| `DELIVERY_ID_IN_USE` | Aynı gönderen oturumunda aynı tür ve UUID ile bekleyen teslim var. İlk kayıt korunur. |
+| `DELIVERY_TIMEOUT`, `DELIVERY_UNAVAILABLE` | Süre doldu veya alıcı ayrıldı. Bekleyen kayıt silinir, gönderenin bağlantısı sürer. |
+
+Bozuk başlık, soket hatası ve zaman aşımında karşı tarafa hata ulaşmayabilir.
