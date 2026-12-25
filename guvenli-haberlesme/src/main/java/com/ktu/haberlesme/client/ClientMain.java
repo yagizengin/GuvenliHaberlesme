@@ -7,11 +7,12 @@ import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.net.ProtocolException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 
 
 
 //sadece konsol katmanı ClientListener'ı uygulayıp gelenleri ekrana yazar 
-//konsolda deneme yapmak icin 
+//konsolda calısmak için
 
 // NOT: Web'e geçince bu dosyanın yerine aynı arayüzü uygulayan bir web sınıfı yazılır.
 
@@ -87,6 +88,18 @@ public class ClientMain implements ClientListener {
     @Override
     public void onServerError(String code) {
         out.println("HATA: " + code);
+    }
+
+    // clientListener(Interface) gelen PDF in kaydedildiği yeri yazdirir 
+    @Override
+    public void onPdfReceived(String from, Path file) {
+        out.println("[" + from + "] PDF gönderdi, kaydedildi: " + file);
+    }
+
+    // clientListener alınamayan PDF i ve nedenini yazdirir
+    @Override
+    public void onPdfFailed(String from, String fileName, String reason) {
+        out.println("[" + from + "] PDF alınamadı: " + fileName + " - " + reason);
     }
 
     // clientListener baglanti koparsa yazdirir
