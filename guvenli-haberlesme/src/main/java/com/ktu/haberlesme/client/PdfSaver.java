@@ -23,6 +23,15 @@ final class PdfSaver {
         this.folder = Objects.requireNonNull(folder, "folder");
     }
 
+    Path folder() {
+        return folder;
+    }
+
+    // Klasöre küçük bir deneme dosyası yazıp siler , yazılamıyorsa IOException atar
+    void checkWritable() throws IOException {
+        Files.delete(Files.createTempFile(folder, "deneme", ".tmp"));
+    }
+
     // Dosyayı klasöre kopyalar , kaydedilen yeri döndürür , Klasör yoksa oluşturur
     Path save(Path source, String receivedName) throws IOException {
         Files.createDirectories(folder);

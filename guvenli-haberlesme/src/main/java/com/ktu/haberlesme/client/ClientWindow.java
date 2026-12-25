@@ -65,6 +65,9 @@ public class ClientWindow implements ClientListener {
     private final JPanel attachedRow = row(attachedLabel, removeButton);
     private final JLabel statusLabel = new JLabel("Bağlı değil");
     private final JFileChooser pdfChooser = new JFileChooser();
+    private final JLabel folderLabel = new JLabel();
+    private final JButton folderButton = new JButton("Değiştir");
+    private final JFileChooser folderChooser = new JFileChooser();
 
     // Bu altı alanı sadece Swing thread i kullanır
     private boolean connected;
@@ -105,6 +108,11 @@ public class ClientWindow implements ClientListener {
         hostBox.setEditable(true);                                  // adres elle de yazılabilir
         hostBox.setPrototypeDisplayValue("255.255.255.255");        // kutunun genişliği
         findButton.addActionListener(e -> findServer());
+        folderChooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+        folderChooser.setDialogTitle("Gelen PDF lerin kaydedileceği klasör");
+        folderButton.addActionListener(e -> chooseFolder());
+        showFolder();
+
         connectButton.addActionListener(e -> {
             if (connected) disconnect();
             else connect();
@@ -129,7 +137,10 @@ public class ClientWindow implements ClientListener {
         JPanel bottom = new JPanel(new BorderLayout());
         bottom.add(attachedRow, BorderLayout.NORTH);        // sadece PDF ekliyken görünür
         bottom.add(sendRow, BorderLayout.CENTER);
-        bottom.add(row(statusLabel), BorderLayout.SOUTH);
+        JPanel statusRow = new JPanel(new BorderLayout());
+        statusRow.add(row(statusLabel), BorderLayout.WEST);
+        statusRow.add(row(folderLabel, folderButton), BorderLayout.EAST);
+        bottom.add(statusRow, BorderLayout.SOUTH);
 
         frame.add(row(new JLabel("Adres:"), hostBox, findButton, new JLabel("Port:"), portField,
                 new JLabel("Kimlik:"), idField, connectButton), BorderLayout.NORTH);
@@ -392,6 +403,33 @@ public class ClientWindow implements ClientListener {
             write("PDF gönderilemedi: " + e.getMessage());
         }
         return false;
+    }
+
+    // ---------- Kayıt klasörü ----------
+
+    // Seçilen klasör yazılabiliyorsa sonraki PDF ler oraya kaydedilir
+    private void chooseFolder() {
+        folderChooser.setCurrentDirectory(client.getPdfFolder().toFile());
+        if (folderChooser.showDialog(frame, "Seç") != JFileChooser.APPROVE_OPTION) return;
+
+        Path folder = folderChooser.getSelectedFile().toPath();
+        network.execute(() -> {
+            try {
+                client.setPdfFolder(folder);
+                write("Gelen PDF ler buraya kaydedilecek: " + folder);
+                SwingUtilities.invokeLater(this::showFolder);
+            } catch (IOException | RuntimeException e) {
+                write("Bu klasöre kaydedilemiyor: " + folder + "  Eski klasör kullanılıyor.");
+            }
+        });
+    }
+
+    // Uzun yolun sadece sonu görünür , fareyle üstünde durunca tamamı çıkar
+    private void showFolder() {
+        String folder = client.getPdfFolder().toString();
+        String end = folder.length() <= 40 ? folder : "..." + folder.substring(folder.length() - 37);
+        folderLabel.setText("Kayıt klasörü: " + end);
+        folderLabel.setToolTipText(folder);
     }
 
     // ---------- TcpClient tan gelen bildirimler (okuma thread inde calısır) ----------

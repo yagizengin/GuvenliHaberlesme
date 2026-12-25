@@ -44,7 +44,7 @@ public class TcpClient implements Closeable {
     private static final Path DEFAULT_PDF_FOLDER = Path.of(System.getProperty("user.home"), "gelen-pdf");
 
     private final ClientListener listener;
-    private final PdfSaver pdfSaver;
+    private volatile PdfSaver pdfSaver;          // gelen PDF lerin kaydedileceği yer , sonradan değişebilir
 
     private Socket socket;                      // sunucu ile baglantiyi socket yapar
     private DataInputStream in;
@@ -55,9 +55,10 @@ public class TcpClient implements Closeable {
     private volatile String pdfError;            // gönderim sırasında gelen PDF hatası , yoksa null
     private final Object pdfLock = new Object(); // aynı anda tek PDF gönderilsin diye
 
-    // Alınmakta olan PDF , yoksa ikisi de null. Sadece okuma thread i kullanır
+    // Alınmakta olan PDF , yoksa üçü de null. Sadece okuma thread i kullanır
     private FileStartPayload incomingPdf;
     private PdfReceiver pdfReceiver;
+    private PdfSaver incomingSaver;
 
     public TcpClient(ClientListener listener) {
         this(listener, DEFAULT_PDF_FOLDER);
@@ -131,6 +132,18 @@ public class TcpClient implements Closeable {
             pdfError = null;
             new PdfSender(this::send, () -> pdfError).send(recipient, file);
         }
+    }
+
+    // Gelen PDF lerin klasörünü değiştirir , sonraki PDF den itibaren geçerli olur
+    // Klasör yoksa ya da yazılamıyorsa IOException atar , eski klasör kalır
+    public void setPdfFolder(Path folder) throws IOException {
+        PdfSaver saver = new PdfSaver(folder);
+        saver.checkWritable();
+        pdfSaver = saver;
+    }
+
+    public Path getPdfFolder() {
+        return pdfSaver.folder();
     }
 
     //QUIT yollar , bağlantıyı kapatır
@@ -222,6 +235,7 @@ public class TcpClient implements Closeable {
         failPdf("Dosya yarım kaldı");
         try {
             incomingPdf = FileStartPayload.decode(frame.payload());
+            incomingSaver = pdfSaver;       // klasör şimdi değişirse bu PDF yine eski yere kaydedilir
         } catch (ProtocolException e) {
             // Gönderen ve dosya adı okunamadı , sadece hata döndürülür
             listener.onServerError("BAD_FILE_START_FRAME");
@@ -252,7 +266,7 @@ public class TcpClient implements Closeable {
         if (pdfReceiver == null) return;
         try {
             Path checked = pdfReceiver.finish(FileEndPayload.decode(frame.payload()));
-            Path saved = pdfSaver.save(checked, incomingPdf.fileName());
+            Path saved = incomingSaver.save(checked, incomingPdf.fileName());
             String from = incomingPdf.peerId();
             clearPdf();
             listener.onPdfReceived(from, saved);
@@ -279,6 +293,7 @@ public class TcpClient implements Closeable {
         }
         pdfReceiver = null;
         incomingPdf = null;
+        incomingSaver = null;
     }
 
     // ProtocolException = gelen veri yanlış

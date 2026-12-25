@@ -27,7 +27,7 @@ import java.util.concurrent.Future;
 final class ServerFinder {
 
     private static final String THIS_COMPUTER = "127.0.0.1";
-    private static final int TIMEOUT_MILLIS = 1500;         // cevap vermeyen adres en fazla bu kadar beklenir
+    private static final int TIMEOUT_MILLIS = 100;         // cevap vermeyen adres en fazla bu kadar beklenir 
     private static final int MAX_PARALLEL = 256;            // aynı anda denenen adres sayısı
     private static final int SMALLEST_PREFIX = 24;          // büyük ağda sadece yakındaki 254 adres denenir
 

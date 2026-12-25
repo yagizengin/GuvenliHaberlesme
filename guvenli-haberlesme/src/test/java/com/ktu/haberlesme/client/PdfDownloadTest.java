@@ -26,6 +26,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -101,6 +102,44 @@ class PdfDownloadTest {
             server.sendPdf("saglam.pdf", content, sha256(content));
             assertEquals("resul: saglam.pdf", recorder.next());
             assertNoTempFiles();
+        }
+    }
+
+    // Klasör PDF alınırken değişirse o PDF eski klasöre , sonraki yeni klasöre kaydedilir
+    @Test
+    void klasorDegisinceSonrakiPdfYeniYereKaydedilir() throws Exception {
+        byte[] content = content(60);
+        Path newFolder = Files.createDirectory(root.resolve("yeni klasör"));
+        UUID id = UUID.randomUUID();
+        try (TcpClient client = new TcpClient(recorder, folder);
+             Peer server = acceptClient(client)) {
+            server.sendStart(id, "ilk.pdf", content.length, sha256(content));
+            server.sendText("basladi");
+            assertEquals("resul: basladi", recorder.next());
+            client.setPdfFolder(newFolder);
+            server.sendChunk(id, 0, content);
+            server.sendEnd(id);
+            assertEquals("resul: ilk.pdf", recorder.next());
+            server.sendPdf("ikinci.pdf", content, sha256(content));
+            assertEquals("resul: ikinci.pdf", recorder.next());
+
+            assertArrayEquals(content, Files.readAllBytes(folder.resolve("ilk.pdf")));
+            assertArrayEquals(content, Files.readAllBytes(newFolder.resolve("ikinci.pdf")));
+            assertEquals(newFolder, client.getPdfFolder());
+            try (Stream<Path> files = Files.list(newFolder)) {
+                assertEquals(1, files.count());     // deneme dosyası silinmiş olmalı
+            }
+        }
+    }
+
+    // Klasör yoksa ya da klasör yerine dosya seçildiyse eski klasör kalır
+    @Test
+    void uygunsuzKlasorReddedilir() throws Exception {
+        Path file = Files.write(root.resolve("dosya.txt"), new byte[1]);
+        try (TcpClient client = new TcpClient(recorder, folder)) {
+            assertThrows(IOException.class, () -> client.setPdfFolder(root.resolve("yok")));
+            assertThrows(IOException.class, () -> client.setPdfFolder(file));
+            assertEquals(folder, client.getPdfFolder());
         }
     }
 
