@@ -7,13 +7,18 @@ import java.io.Closeable;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.net.ProtocolException;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
+import com.ktu.haberlesme.crypto.KeyExchangeMetrics.Method;
+import com.ktu.haberlesme.crypto.SessionCrypto;
 import com.ktu.haberlesme.protocol.FileChunkPayload;
 import com.ktu.haberlesme.protocol.FileEndPayload;
 import com.ktu.haberlesme.protocol.FileStartPayload;
@@ -43,12 +48,19 @@ public class TcpClient implements Closeable {
     // Gelen PDF ler kullanıcı klasöründeki " gelen-pdf " isimli klasöre kaydedilir
     private static final Path DEFAULT_PDF_FOLDER = Path.of(System.getProperty("user.home"), "gelen-pdf");
 
+    // Şifreli bağlantı en fazla 10 saniyede kurulmalı (PROTOCOL.md 2.2 için geçerli)
+    private static final int SECURE_TIMEOUT_MILLIS = 10_000;
+
+    // En büyük çerçeve bu kadar bayttır , tampona sığınca başlığı ayrı pakette gitmez (sunucuda da aynı calışır)
+    private static final int OUTPUT_BUFFER_BYTES = 131_076;
+
     private final ClientListener listener;
     private volatile PdfSaver pdfSaver;          // gelen PDF lerin kaydedileceği yer , sonradan değişebilir
 
     private Socket socket;                      // sunucu ile baglantiyi socket yapar
     private DataInputStream in;
     private DataOutputStream out;
+    private SessionCrypto session;               // şifreleme ve çözme , şifresiz bağlantıda null
     private String clientId;
     private volatile boolean closing;
     private volatile boolean pdfSupported;       // sunucu PDF i kabul etti mi kontrolu , cevap gelene kadar false
@@ -71,42 +83,79 @@ public class TcpClient implements Closeable {
     }
 
     // Sunucuya bağlanır ve kayıt olursak , Başarılı okunur arka planda okuma baslanir
-    // Sunucu kaydı reddederse ProtocolException hatasi atar örnek : ID_ALREADY_USED
-    // synchronized = aynı anda iki kez connect çağrılmasın diye var 
+    // Sunucu kaydı reddederse ProtocolException hatasi atar örnek , ID_ALREADY_USED 
+    public void connect(String host, int port, String id) throws IOException {
+        connect(host, port, id, null);
+    }
 
-    public synchronized void connect(String host, int port, String id) throws IOException {
+    // Seçilen anahtar yöntemiyle şifreli bağlanır , method null ise bağlantı şifresizdir
+    // Şifreli bağlantı kurulamazsa hata atar , kendiliğinden şifresiz bağlantıya geçemez
+    public void connect(String host, int port, String id, Method method) throws IOException {
+        connect(host, port, id, method, SECURE_TIMEOUT_MILLIS);
+    }
+
+    // synchronized = aynı anda iki kez connect çağrılmasın diye var 
+    synchronized void connect(String host, int port, String id, Method method, int timeoutMillis) throws IOException {
         if (isConnected()) throw new IllegalStateException("Zaten bağlı");
         closing = false;
-        pdfSupported = false;                   // her bağlantıda yeniden sorulur
-        socket = new Socket(host, port);
+        pdfSupported = false;                   // her bağlantıda yeniden sorulur gönderebilemk için
+        session = null;
+        socket = new Socket();
+
+        // true = bağlantı kuruldu ya da süre doldu , hangisi önce olursa o sayılıyor
+        AtomicBoolean finished = new AtomicBoolean();
+        if (method != null) closeAfter(socket, timeoutMillis, finished);
 
         try {
+            socket.connect(new InetSocketAddress(host, port));
             // Küçük çerçeveler beklemeden gitsin (Nagle kapalı) , ölçüm için gerekli kisim
             socket.setTcpNoDelay(true);
             // FrameCodec.write her çerçeveden sonra zaten flush yaptığı için mesajlar tamponda kalmaz
             in = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
-            out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
-            clientId = register(id);
+            out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream(), OUTPUT_BUFFER_BYTES));
+
+            Frame hello = new Frame(MessageType.HELLO, id.getBytes(StandardCharsets.UTF_8));
+            Frame welcome = register(hello);
+            clientId = new String(welcome.payload(), StandardCharsets.UTF_8);
+
+            // Okuma thread i başlamadan biter , bundan sonraki bütün çerçeveler şifreli
+            if (method != null) session = new SecureHandshake(in, out).establish(hello, welcome, method);
             announcePdfSupport();
+            if (!finished.compareAndSet(false, true)) throw new SocketTimeoutException();
         } catch (IOException | RuntimeException e) {
+            boolean timedOut = !finished.compareAndSet(false, true);
             socket.close();
+            if (session != null) session.close();
+            if (timedOut) throw new SocketTimeoutException("Şifreli bağlantı süresinde kurulamadı");
             throw e;
         }
 
         startReader();
     }
-    // tek cevaplı return bekler HELLO yollanır ve WELCOME veya ERROR bekler 
-    private String register(String id) throws IOException {
-        send(new Frame(MessageType.HELLO, id.getBytes(StandardCharsets.UTF_8)));
 
-        // Sunucunun cevabını oku null = sunucu bağlantıyı kapattı demektir
+    // Süre dolduğunda bağlantı hâlâ kurulmadıysa soketi kapatır , bekleyen okuma da hata verip biter
+    private static void closeAfter(Socket socket, int millis, AtomicBoolean finished) {
+        Thread.startVirtualThread(() -> {
+            try {
+                Thread.sleep(millis);
+                if (finished.compareAndSet(false, true)) socket.close();
+            } catch (InterruptedException | IOException ignored) {
+                // Soket zaten kapanmıstır
+            }
+        });
+    }
+
+    // HELLO yollar , WELCOME gelirse onu döndürür , ERROR gelirse hata atar
+    private Frame register(Frame hello) throws IOException {
+        send(hello);
+
+        // Sunucunun cevabını oku null = sunucu bağlantıyı kapatmıştır
         Frame reply = FrameCodec.read(in);
         if (reply == null) throw new IOException("Sunucu kayıt sırasında bağlantıyı kapattı");
 
-        String body = new String(reply.payload(), StandardCharsets.UTF_8);
         return switch (reply.type()) {
-            case WELCOME -> body;
-            case ERROR -> throw new ProtocolException(body);
+            case WELCOME -> reply;
+            case ERROR -> throw new ProtocolException(new String(reply.payload(), StandardCharsets.UTF_8));
             default -> throw new ProtocolException("Beklenmeyen yanıt: " + reply.type());
         };
     }
@@ -176,19 +225,22 @@ public class TcpClient implements Closeable {
 
     // mesajlari okuyan thread başlatır , gelen mesajları ClientListener ile bildirir
     private void startReader() {
-        Thread reader = new Thread(this::readLoop, "server-reader-" + clientId);
+        SessionCrypto crypto = session;
+        Thread reader = new Thread(() -> readLoop(crypto), "server-reader-" + clientId);
         reader.setDaemon(true);
         reader.start();
     }
 
     //thread in isini yap (çerceve geldikte oku ve ClientListener ile bildir)
-    private void readLoop() {
+    private void readLoop(SessionCrypto crypto) {
         String reason = "Sunucu bağlantıyı kapattı";
         try {
             Frame frame;
 
             // NOT : FrameCodec.read null dönerse sunucu bağlantıyı kapatmıştır, döngü biter
             while ((frame = FrameCodec.read(in)) != null) {
+                // Şifreliyse önce doğrulanıp açılır , bozuk kayıtta hata atar ve bağlantı kapanır
+                if (crypto != null) frame = crypto.unprotect(frame);
                 handle(frame);
             }
         } catch (IOException e) {
@@ -196,9 +248,15 @@ public class TcpClient implements Closeable {
             reason = "Bağlantı hatası: " + e.getMessage();
         } finally {
             try { socket.close(); } catch (IOException ignored) {}      //dosya tam gelmediyse kalanı siler , hata döndürür
+            closeSession(crypto);
             failPdf("Bağlantı kapandı, dosya yarım kaldı");
             listener.onDisconnected(closing ? null : reason);
         }
+    }
+
+    // Anahtarları siler , send ile aynı kilitte olduğu için süren bir gönderimin ortasında silinmez 
+    private synchronized void closeSession(SessionCrypto crypto) {
+        if (crypto != null) crypto.close();
     }
 
     private void handle(Frame frame) {
@@ -304,10 +362,17 @@ public class TcpClient implements Closeable {
     }
 
 
-    //  synchronized = iki gönderim aynı anda olursa baytları birbirine karışmasın diye var
-    //  Bir çerçeveyi sunucuya yazdirir
+    //  synchronized = iki gönderim aynı anda olursa baytları birbirine karışmasın diye 
+
+    //  Bir çerçeveyi sunucuya yazdirir , bağlantı şifreliyse önce şifreler
+    
+    //  Şifreleme ve yazma aynı kilitte , yoksa sıra numaraları sunucuya karışık gider
     private synchronized void send(Frame frame) throws IOException {
         if (out == null) throw new IllegalStateException("Bağlı değil");
+        if (session != null) {
+            if (socket.isClosed()) throw new IOException("Bağlantı kapandı");     // anahtarlar silinmiş olabilir 
+            frame = session.protect(frame);
+        }
         FrameCodec.write(out, frame);
     }
 
