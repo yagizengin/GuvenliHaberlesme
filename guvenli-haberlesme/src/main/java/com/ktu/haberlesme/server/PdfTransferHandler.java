@@ -3,16 +3,19 @@ package com.ktu.haberlesme.server;
 import java.io.IOException;
 import java.net.ProtocolException;
 import java.nio.ByteBuffer;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
+import com.ktu.haberlesme.protocol.DeliveryPayload;
 import com.ktu.haberlesme.protocol.FileChunkPayload;
 import com.ktu.haberlesme.protocol.FileEndPayload;
 import com.ktu.haberlesme.protocol.FileStartPayload;
 import com.ktu.haberlesme.protocol.Frame;
 import com.ktu.haberlesme.protocol.MessageType;
 import com.ktu.haberlesme.transfer.PdfReceiver;
+import com.ktu.haberlesme.util.Logger;
 
 public class PdfTransferHandler {
     private final ClientHandler sender;
@@ -50,9 +53,14 @@ public class PdfTransferHandler {
             return;
         }
 
+        if(sender.isSecure() && registry.deliveries.contains(sender, delivery(incoming.transferId()))){
+            rejectTransfer(incoming.transferId(), "DELIVERY_ID_IN_USE");
+            return;
+        }
+
         ClientHandler target = registry.find(incoming.peerId());
 
-        if(target == null || target == sender || target.isClosed()){
+        if(target == null || target == sender || target.isClosed() || target.isSecure() != sender.isSecure()){
             rejectTransfer(incoming.transferId(), "RECIPIENT_NOT_AVAILABLE");
             return;
         }
@@ -65,13 +73,14 @@ public class PdfTransferHandler {
         try {
             receiver = new PdfReceiver(incoming);
         } catch (IOException e) {
-            //TODO: LOGGER Geçici PDF oluşturulamadı
+            Logger.error("Could not create temporary PDF " + incoming.transferId(), e);
             rejectTransfer(incoming.transferId(), "FILE_TRANSFER_FAILED");
             return;
         }
         metadata = incoming;
         recipient = target;
-        //TODO: LOGGER PDF alımı başladı, UUID, gönderen, alıcı ve boyut
+        Logger.info("Receiving PDF " + incoming.transferId() + " " + sender.getClientId()
+                + " -> " + incoming.peerId() + " (" + incoming.fileSize() + " bytes)");
         lastProgress = System.nanoTime();
         if(idleTimeoutNanos > 0){
             PdfReceiver current = receiver;
@@ -84,18 +93,17 @@ public class PdfTransferHandler {
             while(receiver == current){
                 long remaining = idleTimeoutNanos - (System.nanoTime() - lastProgress);
                 if(remaining <= 0){
-                    //TODO: LOGGER PDF yükleme zaman aşımı
+                    Logger.warn("PDF upload timed out " + metadata.transferId());
                     rejectTransfer(metadata.transferId(), "INVALID_FILE_TRANSFER");
                     return;
                 }
                 TimeUnit.NANOSECONDS.timedWait(this, remaining);
             }
         } catch (InterruptedException e){
-            //TODO: LOGGER Zaman aşımı takibi kesildi
+            Logger.trace("PDF timer interrupted");
             Thread.currentThread().interrupt();
         } catch (IOException e){
-            //TODO: LOGGER Zaman aşımı yanıtı gönderilemedi
-            System.err.println("PDF timeout response failed: " + e.getMessage());
+            Logger.error("PDF timeout response failed", e);
         }
     }
 
@@ -105,11 +113,15 @@ public class PdfTransferHandler {
         return new UUID(buffer.getLong(), buffer.getLong());
     }
 
+    private DeliveryPayload delivery(UUID id){
+        return id == null ? null : new DeliveryPayload(DeliveryPayload.Kind.PDF, id);
+    }
+
     private void rejectTransfer(UUID transferId, String errorCode) throws IOException{
-        //TODO: LOGGER Reddedilen aktarımın UUID'si ve ret nedeni
+        Logger.warn("Rejected PDF " + transferId + " " + errorCode);
         if(metadata != null && metadata.transferId().equals(transferId)) resetTransfer();
         rejectedTransferId = transferId;
-        sender.sendUtf8(MessageType.ERROR, errorCode);
+        sender.sendDeliveryError(errorCode, delivery(transferId));
     }
 
     synchronized void handleChunk(Frame frame) throws IOException{
@@ -134,18 +146,18 @@ public class PdfTransferHandler {
         try {
             receiver.append(incoming);
             lastProgress = System.nanoTime();
-            //TODO: LOGGER PDF alım ilerlemesi, parça sırası yalnızca TRACE düzeyinde
+            Logger.trace("Received " + incoming.transferId() + " chunk " + incoming.chunkIndex());
         } catch (ProtocolException e) {
-            //TODO: LOGGER Parça doğrulama hatasının nedeni
+            Logger.warn("Invalid chunk for " + metadata.transferId() + " " + e.getMessage());
             rejectTransfer(metadata.transferId(), "INVALID_FILE_TRANSFER");
         } catch (IOException e){
-            //TODO: LOGGER Geçici dosyaya yazma hatası
+            Logger.error("Could not write PDF " + metadata.transferId(), e);
             rejectTransfer(metadata.transferId(), "FILE_TRANSFER_FAILED");
         }
     }
 
     synchronized void close(){
-        //TODO: LOGGER Bağlantı kapanırken yarım kalan aktarım varsa UUID'si
+        if(metadata != null) Logger.warn("Incomplete PDF " + metadata.transferId());
         resetTransfer();
         rejectedTransferId = null;
     }
@@ -154,8 +166,7 @@ public class PdfTransferHandler {
         try{
             if(receiver != null) receiver.close();
         } catch(IOException e){
-            //TODO: LOGGER Geçici PDF silinemedi
-            System.err.println("Could not delete temporary PDF: " + e);
+            Logger.error("Could not delete temporary PDF", e);
         } finally{
             receiver = null;
             metadata = null;
@@ -174,42 +185,62 @@ public class PdfTransferHandler {
         try {
             incoming = FileEndPayload.decode(frame.payload());
         } catch (ProtocolException e) {
+            UUID id = metadata == null ? transferIdPrefix(frame) : metadata.transferId();
             if(receiver != null) resetTransfer();
-            sender.sendUtf8(MessageType.ERROR, "INVALID_FILE_TRANSFER");
+            sender.sendDeliveryError("INVALID_FILE_TRANSFER", delivery(id));
             return;
         }
 
         if(receiver == null){
-            sender.sendUtf8(MessageType.ERROR, "INVALID_FILE_TRANSFER");
+            sender.sendDeliveryError("INVALID_FILE_TRANSFER", delivery(incoming.transferId()));
             return;
         }
 
+        var original = delivery(metadata.transferId());
         String errorCode;
         try {
             Path path = receiver.finish(incoming);
-            //TODO: LOGGER PDF boyutu ve SHA-256 doğrulandı
+            Logger.info("Verified PDF " + metadata.transferId());
+            if(sender.isSecure()) savePdf(path);
+
             if(registry.find(metadata.peerId()) != recipient || recipient.isClosed()){
                 errorCode = "RECIPIENT_NOT_AVAILABLE";
             } else if(!recipient.supportsPdf()){
                 errorCode = "RECIPIENT_FILE_NOT_SUPPORTED";
             } else {
-                //TODO: LOGGER PDF yönlendirmesi başladı
-                recipient.forwardPdf(path, metadata, sender.getClientId());
-                //TODO: LOGGER PDF'nin tamamı alıcı bağlantısına yazıldı
+                Logger.info("Forwarding PDF " + metadata.transferId());
+                recipient.forwardPdf(path, metadata, sender);
+                Logger.info("Forwarded PDF " + metadata.transferId());
                 return;
             }
         } catch (ProtocolException e) {
-            //TODO: LOGGER PDF son doğrulama hatasının nedeni
+            Logger.warn("Invalid PDF " + metadata.transferId() + " " + e.getMessage());
             errorCode = "INVALID_FILE_TRANSFER";
         } catch (ForwardException e) {
-            //TODO: LOGGER PDF yönlendirme hatası, UUID ve başarısız çerçeve türü
+            Logger.error("PDF " + metadata.transferId() + " " + e.getMessage(), e.getCause());
             errorCode = "FORWARD_FAILED";
         } catch (IOException e) {
-            //TODO: LOGGER PDF dosyası okunamadı
+            Logger.error("PDF file operation failed " + metadata.transferId(), e);
             errorCode = "FILE_TRANSFER_FAILED";
         } finally {
             resetTransfer();
         }
-        sender.sendUtf8(MessageType.ERROR, errorCode);
+        sender.sendDeliveryError(errorCode, original);
+    }
+
+    private void savePdf(Path source) throws IOException{
+        Path directory = Path.of(System.getProperty("pdf.directory",
+                Path.of(System.getProperty("user.home"), ".guvenli-haberlesme", "received").toString()));
+        Files.createDirectories(directory);
+
+        // Istemcinin gonderdigi dosya adini disk yolu olarak kullanma
+        Path file = Files.createTempFile(directory, metadata.transferId() + "-", ".pdf");
+        try(var out = Files.newOutputStream(file)){
+            Files.copy(source, out);
+        } catch(IOException e){
+            Files.deleteIfExists(file);
+            throw e;
+        }
+        Logger.info("Saved PDF " + file.getFileName());
     }
 }

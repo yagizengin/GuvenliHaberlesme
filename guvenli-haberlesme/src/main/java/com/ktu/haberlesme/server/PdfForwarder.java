@@ -6,11 +6,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
 
+import com.ktu.haberlesme.protocol.DeliveryPayload;
 import com.ktu.haberlesme.protocol.FileChunkPayload;
 import com.ktu.haberlesme.protocol.FileEndPayload;
 import com.ktu.haberlesme.protocol.FileStartPayload;
 import com.ktu.haberlesme.protocol.Frame;
 import com.ktu.haberlesme.protocol.MessageType;
+import com.ktu.haberlesme.util.Logger;
 
 public class PdfForwarder {
     private final ClientHandler recipient;
@@ -21,11 +23,36 @@ public class PdfForwarder {
     }
 
     synchronized void forward(Path path, FileStartPayload metadata, String senderId) throws IOException{
+        sendFile(path, metadata, senderId);
+        sendFrame(endFrame(metadata.transferId()));
+    }
+
+    synchronized void forwardSecure(Path path, FileStartPayload metadata, ClientHandler sender,
+                                    DeliveryTracker deliveries) throws IOException{
+        UUID id = UUID.randomUUID();
+        var original = new DeliveryPayload(DeliveryPayload.Kind.PDF, metadata.transferId());
+        var outgoing = new FileStartPayload(id, sender.getClientId(), metadata.fileName(),
+                metadata.fileSize(), metadata.sha256());
+
+        sendFile(path, outgoing, sender.getClientId());
+        try{
+            deliveries.sendLast(sender, recipient, original, id, endFrame(id));
+        } catch(IOException e){
+            throw new ForwardException("Could not forward FILE_END", e);
+        }
+    }
+
+    private void sendFile(Path path, FileStartPayload metadata, String senderId) throws IOException{
+        boolean started = false;
         try(InputStream input = Files.newInputStream(path)){
             sendStart(metadata, senderId);
+            started = true;
             sendChunks(input, metadata.transferId(), metadata.fileSize());
+        } catch(IOException e){
+            // FILE_START sonrasi okuma yarida kalirsa alici eksik dosyayi temizlesin
+            if(started) recipient.disconnect();
+            throw e;
         }
-        sendEnd(metadata.transferId());
     }
 
     private void sendFrame(Frame frame) throws ForwardException {
@@ -57,15 +84,15 @@ public class PdfForwarder {
 
             chunkIndex++;
             bytesSent += data.length;
-            //TODO: LOGGER Yönlendirme ilerlemesi, gönderilen bayt sayısı yalnızca TRACE düzeyinde
+            Logger.trace("Forwarded " + transferId + " " + bytesSent + "/" + fileSize);
         }
 
         if(bytesSent != fileSize)
             throw new IOException("File size does not match");
     }
 
-    private void sendEnd(UUID transferId) throws ForwardException {
-        sendFrame(new Frame(MessageType.FILE_END, new FileEndPayload(transferId).encode()));
+    private Frame endFrame(UUID transferId){
+        return new Frame(MessageType.FILE_END, new FileEndPayload(transferId).encode());
     }
 
 }

@@ -11,6 +11,7 @@ import java.security.NoSuchAlgorithmException;
 import com.ktu.haberlesme.protocol.FileChunkPayload;
 import com.ktu.haberlesme.protocol.FileEndPayload;
 import com.ktu.haberlesme.protocol.FileStartPayload;
+import com.ktu.haberlesme.util.Logger;
 
 public class PdfReceiver implements AutoCloseable{
     
@@ -27,7 +28,7 @@ public class PdfReceiver implements AutoCloseable{
     @Override
     public void close() throws IOException {
         Files.deleteIfExists(tempPath);
-        //TODO: LOGGER Geçici dosya temizliği tamamlandı, aktarım UUID'si
+        Logger.trace("Temporary PDF removed " + start.transferId());
     }
 
     public Path temporaryFile(){
@@ -60,7 +61,7 @@ public class PdfReceiver implements AutoCloseable{
         try {
             digest = MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException e) {
-            //TODO: LOGGER SHA-256 kullanılamıyor
+            Logger.error("SHA-256 unavailable", e);
             throw new IllegalStateException("SHA-256 is unavailable");
         }
 
