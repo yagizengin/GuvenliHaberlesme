@@ -28,15 +28,16 @@ import com.ktu.haberlesme.protocol.Transcript;
  * Soketi kapatmak ve toplam 10 saniyelik siniri uygulamak soketin sahibine
  * aittir. {@link #establish} hata atarsa baglanti kapatilmalidir.
  */
-final class SecureHandshake {
+public final class SecureHandshake {
     private static final int HEADER_BYTES = 6;
 
     private final DataInputStream in;
     private final DataOutputStream out;
     private final Transcript transcript = new Transcript();
+    private long generationNanos = -1;
 
     /** in, mark/reset desteklemeli (BufferedInputStream uzerine kurulu olmali). */
-    SecureHandshake(DataInputStream in, DataOutputStream out) {
+    public SecureHandshake(DataInputStream in, DataOutputStream out) {
         if (!in.markSupported()) {
             throw new IllegalArgumentException("Input stream must support mark/reset");
         }
@@ -51,7 +52,7 @@ final class SecureHandshake {
      * @param welcome sunucudan gelen WELCOME cercevesi
      * @throws ProtocolException sunucu hata yollarsa mesaji sunucunun hata kodudur
      */
-    SessionCrypto establish(Frame hello, Frame welcome, Method method) throws IOException {
+    public SessionCrypto establish(Frame hello, Frame welcome, Method method) throws IOException {
         transcript.add(hello);
         transcript.add(welcome);
 
@@ -75,6 +76,11 @@ final class SecureHandshake {
         }
     }
 
+    /** Istemcinin anahtar uretim suresi. {@link #establish} basariyla bitmeden once -1 olabilir. */
+    public long generationNanos() {
+        return generationNanos;
+    }
+
     private SessionKeys exchangeKeys(Method method) throws IOException {
         FrameChannel frames = new FrameChannel(in, out, transcript);
         KeyExchange.Channel channel = new KeyExchange.Channel() {
@@ -87,6 +93,11 @@ final class SecureHandshake {
             public byte[] receive(KeyExchange.Step expected) throws IOException {
                 throwIfServerError();
                 return frames.receive(expected);
+            }
+
+            @Override
+            public void keyGenerated(long nanos) {
+                generationNanos = nanos;
             }
         };
 

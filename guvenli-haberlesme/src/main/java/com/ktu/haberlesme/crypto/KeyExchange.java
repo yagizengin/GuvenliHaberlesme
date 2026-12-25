@@ -45,6 +45,14 @@ public interface KeyExchange {
          * {@link java.net.ProtocolException} atar.
          */
         byte[] receive(Step expected) throws IOException;
+
+        /**
+         * Bu ucun kendi anahtar uretiminin suresi, uretim biter bitmez bildirilir.
+         * Sunucuda her yontemde anahtar cifti uretimidir. Istemcide RSA icin AES
+         * anahtari, DH ve ECDH icin anahtar cifti, ML-KEM icin kapsullemedir
+         * (ortak sirdan oturum anahtarlarinin turetilmesi dahil).
+         */
+        default void keyGenerated(long nanos) {}
     }
 
     Method method();
@@ -76,7 +84,9 @@ public interface KeyExchange {
         @Override
         public SessionKeys establishServer(Channel channel)
                 throws IOException, GeneralSecurityException {
+            long start = System.nanoTime();
             KeyPair pair = RsaKeyExchange.generateKeyPair();
+            channel.keyGenerated(System.nanoTime() - start);
             channel.send(Step.PUBLIC, pair.getPublic().getEncoded());
             byte[] encryptedKey = channel.receive(Step.DATA);
             SecretKey aesKey = RsaKeyExchange.decryptAesKey(encryptedKey, pair.getPrivate());
@@ -87,7 +97,9 @@ public interface KeyExchange {
         public SessionKeys establishClient(Channel channel)
                 throws IOException, GeneralSecurityException {
             PublicKey serverKey = RsaKeyExchange.decodePublicKey(channel.receive(Step.PUBLIC));
+            long start = System.nanoTime();
             SecretKey aesKey = KeyUtils.generateAesKey();
+            channel.keyGenerated(System.nanoTime() - start);
             channel.send(Step.DATA, RsaKeyExchange.encryptAesKey(aesKey, serverKey));
             return SessionKeys.fromRsaKey(aesKey);
         }
@@ -104,7 +116,9 @@ public interface KeyExchange {
         @Override
         public SessionKeys establishServer(Channel channel)
                 throws IOException, GeneralSecurityException {
+            long start = System.nanoTime();
             KeyPair pair = DhKeyExchange.generateKeyPair();
+            channel.keyGenerated(System.nanoTime() - start);
             channel.send(Step.PUBLIC, pair.getPublic().getEncoded());
             PublicKey clientKey = DhKeyExchange.decodePublicKey(channel.receive(Step.PUBLIC));
             return DhKeyExchange.deriveSessionKeys(pair.getPrivate(), clientKey);
@@ -114,7 +128,9 @@ public interface KeyExchange {
         public SessionKeys establishClient(Channel channel)
                 throws IOException, GeneralSecurityException {
             PublicKey serverKey = DhKeyExchange.decodePublicKey(channel.receive(Step.PUBLIC));
+            long start = System.nanoTime();
             KeyPair pair = DhKeyExchange.generateKeyPair();
+            channel.keyGenerated(System.nanoTime() - start);
             channel.send(Step.PUBLIC, pair.getPublic().getEncoded());
             return DhKeyExchange.deriveSessionKeys(pair.getPrivate(), serverKey);
         }
@@ -131,7 +147,9 @@ public interface KeyExchange {
         @Override
         public SessionKeys establishServer(Channel channel)
                 throws IOException, GeneralSecurityException {
+            long start = System.nanoTime();
             KeyPair pair = EcdhKeyExchange.generateKeyPair();
+            channel.keyGenerated(System.nanoTime() - start);
             channel.send(Step.PUBLIC, pair.getPublic().getEncoded());
             PublicKey clientKey = EcdhKeyExchange.decodePublicKey(channel.receive(Step.PUBLIC));
             return EcdhKeyExchange.deriveSessionKeys(pair.getPrivate(), clientKey);
@@ -141,7 +159,9 @@ public interface KeyExchange {
         public SessionKeys establishClient(Channel channel)
                 throws IOException, GeneralSecurityException {
             PublicKey serverKey = EcdhKeyExchange.decodePublicKey(channel.receive(Step.PUBLIC));
+            long start = System.nanoTime();
             KeyPair pair = EcdhKeyExchange.generateKeyPair();
+            channel.keyGenerated(System.nanoTime() - start);
             channel.send(Step.PUBLIC, pair.getPublic().getEncoded());
             return EcdhKeyExchange.deriveSessionKeys(pair.getPrivate(), serverKey);
         }
@@ -158,7 +178,9 @@ public interface KeyExchange {
         @Override
         public SessionKeys establishServer(Channel channel)
                 throws IOException, GeneralSecurityException {
+            long start = System.nanoTime();
             KeyPair pair = MlKemKeyExchange.generateKeyPair();
+            channel.keyGenerated(System.nanoTime() - start);
             channel.send(Step.PUBLIC, pair.getPublic().getEncoded());
             byte[] ciphertext = channel.receive(Step.DATA);
             return MlKemKeyExchange.decapsulate(pair.getPrivate(), ciphertext);
@@ -168,7 +190,9 @@ public interface KeyExchange {
         public SessionKeys establishClient(Channel channel)
                 throws IOException, GeneralSecurityException {
             PublicKey serverKey = MlKemKeyExchange.decodePublicKey(channel.receive(Step.PUBLIC));
+            long start = System.nanoTime();
             MlKemKeyExchange.Encapsulation result = MlKemKeyExchange.encapsulate(serverKey);
+            channel.keyGenerated(System.nanoTime() - start);
             channel.send(Step.DATA, result.ciphertext());
             return result.sessionKeys();
         }
