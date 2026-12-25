@@ -23,11 +23,13 @@ import com.ktu.haberlesme.util.Logger;
 final class ServerHandshake {
     private final DataInputStream reader;
     private final DataOutputStream writer;
+    private final int clientPort;
     private final Transcript transcript = new Transcript();
 
-    ServerHandshake(DataInputStream reader, DataOutputStream writer){
+    ServerHandshake(DataInputStream reader, DataOutputStream writer, int clientPort){
         this.reader = reader;
         this.writer = writer;
+        this.clientPort = clientPort;
     }
 
     private Method readMethod() throws IOException{
@@ -67,7 +69,8 @@ final class ServerHandshake {
             byte[] tag = SessionCrypto.confirmTag(keys, Role.SERVER, digest);
             FrameCodec.write(writer, new Frame(MessageType.KEY_READY, tag));
             confirmed = true;
-            Logger.info("Key confirmed " + method);
+            Logger.info("Key confirmed method=" + method + " clientPort=" + clientPort
+                    + " serverGenerationNanos=" + channel.generationNanos());
             return new SessionCrypto(keys, Role.SERVER);
         } finally{
             if(!confirmed) keys.destroy();

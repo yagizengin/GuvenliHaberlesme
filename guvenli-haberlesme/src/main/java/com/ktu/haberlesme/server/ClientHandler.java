@@ -116,7 +116,7 @@ public class ClientHandler implements Runnable {
 
         Frame welcome = new Frame(MessageType.WELCOME, hello.payload());
         FrameCodec.write(writer, welcome);
-        if(secure) session = new ServerHandshake(reader, writer).establish(hello, welcome);
+        if(secure) session = new ServerHandshake(reader, writer, client.getPort()).establish(hello, welcome);
 
         if(System.nanoTime() - deadline >= 0 || !registering.compareAndSet(true, false)) return false;
         if(!registry.register(clientId, this)) return false;
