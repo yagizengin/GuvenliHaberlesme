@@ -18,6 +18,7 @@ import java.util.concurrent.Executors;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
@@ -49,7 +50,8 @@ public class ClientWindow implements ClientListener {
     private final ExecutorService pdfSending = backgroundThread();
 
     private final JFrame frame = new JFrame("Güvenli Haberleşme");
-    private final JTextField hostField = new JTextField(DEFAULT_HOST, 12);
+    private final JComboBox<String> hostBox = new JComboBox<>(new String[] { DEFAULT_HOST });
+    private final JButton findButton = new JButton("Sunucu bul");
     private final JTextField portField = new JTextField(DEFAULT_PORT, 5);
     private final JTextField idField = new JTextField(10);
     private final JButton connectButton = new JButton("Bağlan");
@@ -66,7 +68,7 @@ public class ClientWindow implements ClientListener {
 
     // Bu altı alanı sadece Swing thread i kullanır
     private boolean connected;
-    private boolean busy;               // bağlanma ya da çıkış sürüyor
+    private boolean busy;               // bağlanma , çıkış ya da sunucu arama sürüyor
     private boolean pdfGoing;           // PDF gönderimi sürüyor
     private boolean windowClosing;
     private Path attachedPdf;           // Gönder e basılınca yollanacak PDF , yoksa null
@@ -100,6 +102,9 @@ public class ClientWindow implements ClientListener {
         chatArea.setWrapStyleWord(true);
         pdfChooser.setFileFilter(new FileNameExtensionFilter("PDF dosyaları", "pdf"));
 
+        hostBox.setEditable(true);                                  // adres elle de yazılabilir
+        hostBox.setPrototypeDisplayValue("255.255.255.255");        // kutunun genişliği
+        findButton.addActionListener(e -> findServer());
         connectButton.addActionListener(e -> {
             if (connected) disconnect();
             else connect();
@@ -126,7 +131,7 @@ public class ClientWindow implements ClientListener {
         bottom.add(sendRow, BorderLayout.CENTER);
         bottom.add(row(statusLabel), BorderLayout.SOUTH);
 
-        frame.add(row(new JLabel("Adres:"), hostField, new JLabel("Port:"), portField,
+        frame.add(row(new JLabel("Adres:"), hostBox, findButton, new JLabel("Port:"), portField,
                 new JLabel("Kimlik:"), idField, connectButton), BorderLayout.NORTH);
         frame.add(new JScrollPane(chatArea), BorderLayout.CENTER);
         frame.add(bottom, BorderLayout.SOUTH);
@@ -158,7 +163,8 @@ public class ClientWindow implements ClientListener {
     // Kutuları ve butonları duruma göre ayarlar
     private void refresh(String status) {
         boolean offline = !connected && !busy;
-        hostField.setEnabled(offline);
+        hostBox.setEnabled(offline);
+        findButton.setEnabled(offline);
         portField.setEnabled(offline);
         idField.setEnabled(offline);
         connectButton.setEnabled(!busy);
@@ -187,8 +193,45 @@ public class ClientWindow implements ClientListener {
 
     // ---------- Bağlanma ve çıkış ----------
 
+    // Yerel ağda sunucu arar , bulduğu adresleri adres kutusuna koyar
+    private void findServer() {
+        int port = readPort();
+        if (port == -1) {
+            write("Port 1-65535 arasında olmalı.");
+            return;
+        }
+
+        busy = true;
+        refresh("Sunucu aranıyor...");
+        network.execute(() -> {
+            try {
+                List<String> found = ServerFinder.find(port);
+                SwingUtilities.invokeLater(() -> showServers(found));
+            } catch (IOException | InterruptedException | RuntimeException e) {
+                write("Sunucu aranamadı: " + e.getMessage());
+            }
+            SwingUtilities.invokeLater(() -> {
+                busy = false;
+                refresh("Bağlı değil");
+            });
+        });
+    }
+
+    // Bulunamazsa kutudaki adres değişmez
+    private void showServers(List<String> found) {
+        if (found.isEmpty()) {
+            write("Sunucu bulunamadı. Sunucu açık mı ve aynı ağda mısınız bak , adresi elle de yazabilirsin.");
+            return;
+        }
+        hostBox.removeAllItems();
+        for (String address : found) hostBox.addItem(address);
+        hostBox.setSelectedIndex(0);
+        write("Bulunan sunucu: " + String.join(" , ", found)
+                + (found.size() > 1 ? "  (adres listesinden seç)" : ""));
+    }
+
     private void connect() {
-        String host = hostField.getText().strip();
+        String host = hostBox.getEditor().getItem().toString().strip();
         String id = idField.getText().strip();
         int port = readPort();
         if (host.isEmpty() || id.isEmpty() || port == -1) {
