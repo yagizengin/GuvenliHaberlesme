@@ -20,6 +20,14 @@ public interface ClientListener {
     void onDisconnected(String reason);
 
 
+    // Şifreli yollanan metin alıcıya ulaştı 
+    default void onTextDelivered(String to, String text) {}
+
+    // Şifreli yollanan metin ulaşmadı , yazılmazsa sadece hata kodu döner
+    default void onTextFailed(String to, String text, String code) {
+        onServerError(code);
+    }
+
     // default = PDF göstermeyen sınıflar bu iki metodu yazmak zorunda kalmaz
 
     // PDF sağlam geldi ve kaydedildi , file kaydedilen dosyanın yeridir 

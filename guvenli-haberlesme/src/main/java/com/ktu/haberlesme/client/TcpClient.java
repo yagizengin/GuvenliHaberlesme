@@ -13,18 +13,24 @@ import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.ktu.haberlesme.crypto.KeyExchangeMetrics.Method;
 import com.ktu.haberlesme.crypto.SessionCrypto;
+import com.ktu.haberlesme.protocol.DeliveryPayload;
+import com.ktu.haberlesme.protocol.DeliveryPayload.Kind;
 import com.ktu.haberlesme.protocol.FileChunkPayload;
 import com.ktu.haberlesme.protocol.FileEndPayload;
 import com.ktu.haberlesme.protocol.FileStartPayload;
 import com.ktu.haberlesme.protocol.Frame;
 import com.ktu.haberlesme.protocol.FrameCodec;
 import com.ktu.haberlesme.protocol.MessageType;
+import com.ktu.haberlesme.protocol.SecureTextPayload;
 import com.ktu.haberlesme.protocol.TextPayload;
 import com.ktu.haberlesme.transfer.PdfReceiver;
 
@@ -66,6 +72,10 @@ public class TcpClient implements Closeable {
     private volatile boolean pdfSupported;       // sunucu PDF i kabul etti mi kontrolu , cevap gelene kadar false
     private volatile String pdfError;            // gönderim sırasında gelen PDF hatası , yoksa null
     private final Object pdfLock = new Object(); // aynı anda tek PDF gönderilsin diye
+
+
+    // Şifreli yollanan ve "iletildi" onayı beklenen metinler , UUID ile bulunur
+    private final Map<UUID, TextPayload> waitingTexts = new ConcurrentHashMap<>();
 
     // Alınmakta olan PDF , yoksa üçü de null. Sadece okuma thread i kullanır
     private FileStartPayload incomingPdf;
@@ -165,10 +175,26 @@ public class TcpClient implements Closeable {
         send(new Frame(MessageType.CAPABILITIES, new byte[] { CAP_PDF }));
     }
 
+    
     // Alıcıya metin yollar gecersiz alıcı kimliğinde IllegalArgumentException fırlatır
 
-    public void sendText(String recipient, String text) throws IOException {
-        send(new Frame(MessageType.TEXT, new TextPayload(recipient, text).encode()));
+    // Şifreli bağlantıda metnin başına UUID eklenir , sonucu onTextDelivered veya onTextFailed bildirir
+    
+    public synchronized void sendText(String recipient, String text) throws IOException {
+        TextPayload message = new TextPayload(recipient, text);
+        if (session == null) {
+            send(new Frame(MessageType.TEXT, message.encode()));
+            return;
+        }
+
+        UUID id = UUID.randomUUID();
+        waitingTexts.put(id, message);          // onay çok hızlı gelebilir , önce listeye eklenir
+        try {
+            send(new Frame(MessageType.TEXT, new SecureTextPayload(id, message).encode()));
+        } catch (IOException e) {
+            waitingTexts.remove(id);
+            throw e;
+        }
     }
 
     // Alıcıya PDF yollar, dosyanın tamamı sunucuya yazılınca döner
@@ -241,7 +267,7 @@ public class TcpClient implements Closeable {
             while ((frame = FrameCodec.read(in)) != null) {
                 // Şifreliyse önce doğrulanıp açılır , bozuk kayıtta hata atar ve bağlantı kapanır
                 if (crypto != null) frame = crypto.unprotect(frame);
-                handle(frame);
+                handle(frame, crypto);
             }
         } catch (IOException e) {
             //Bağlanti hatasını tutan alan
@@ -257,14 +283,22 @@ public class TcpClient implements Closeable {
     // Anahtarları siler , send ile aynı kilitte olduğu için süren bir gönderimin ortasında silinmez 
     private synchronized void closeSession(SessionCrypto crypto) {
         if (crypto != null) crypto.close();
+        waitingTexts.clear();
     }
 
-    private void handle(Frame frame) {
+    // crypto şifresiz bağlantıda null dır
+    private void handle(Frame frame, SessionCrypto crypto) {
         switch (frame.type()) {
             case FROM -> {
                 try {
-                    TextPayload msg = TextPayload.decode(frame.payload());
-                    listener.onMessage(msg.id(), msg.text());
+                    if (crypto == null) {
+                        TextPayload msg = TextPayload.decode(frame.payload());
+                        listener.onMessage(msg.id(), msg.text());
+                    } else {
+                        SecureTextPayload msg = SecureTextPayload.decode(frame.payload());
+                        listener.onMessage(msg.message().id(), msg.message().text());
+                        confirm(new DeliveryPayload(Kind.TEXT, msg.messageId()), crypto);
+                    }
                 } catch (ProtocolException e) {
                     // İçerik çözülemediyse hata olarak bildir
                     listener.onServerError("BAD_FROM_FRAME");
@@ -276,15 +310,76 @@ public class TcpClient implements Closeable {
                 pdfSupported = caps.length == 1 && (caps[0] & CAP_PDF) != 0;
             }
             case ERROR -> {
-                String code = new String(frame.payload(), StandardCharsets.UTF_8);
-                if (PDF_ERRORS.contains(code)) pdfError = code;     
-                listener.onServerError(code);                       // süren PDF gönderimi durur        
+                String error = new String(frame.payload(), StandardCharsets.UTF_8);
+                if (crypto == null) handleError(error);
+                else handleSecureError(error);
+            }                                           // Gelen hata ve onay ilgili metota gider
+            case DELIVERED -> {
+                if (crypto == null) listener.onServerError("UNEXPECTED_FRAME_" + frame.type());
+                else handleDelivered(frame);
             }
             case FILE_START -> startPdf(frame);
             case FILE_CHUNK -> appendPdf(frame);        
             case FILE_END -> finishPdf(frame);
             default -> listener.onServerError("UNEXPECTED_FRAME_" + frame.type());
         }
+    }
+
+    private void handleError(String code) {
+        if (PDF_ERRORS.contains(code)) pdfError = code;     // süren PDF gönderimi durur
+        listener.onServerError(code);
+    }
+
+    // Şifreli bağlantıda hata KOD|TEXT|uuid veya KOD|PDF|uuid olabilir , uuid hangi gönderim olduğunu söyler
+
+    // Bir gönderimle ilgisi olmayan hatalar yinede gelir ama sadece KOD olarak 
+
+    private void handleSecureError(String error) {
+        String[] parts = error.split("\\|");
+        if (parts.length == 3 && parts[1].equals("PDF")) {
+            handleError(parts[0]);
+            return;
+        }
+
+        TextPayload message = null;
+        if (parts.length == 3 && parts[1].equals("TEXT")) {
+            try {
+                message = waitingTexts.remove(UUID.fromString(parts[2]));
+            } catch (IllegalArgumentException e) {
+                // UUID okunamadı , hata olduğu gibi döndürülür
+            }
+        }
+        if (message == null) handleError(error);
+        else listener.onTextFailed(message.id(), message.text(), parts[0]);
+    }
+
+    // Alıcı metni aldı , listede olmayan onay yok sayılır  
+    private void handleDelivered(Frame frame) {
+        try {
+            DeliveryPayload delivery = DeliveryPayload.decode(frame.payload());
+            if (delivery.kind() != Kind.TEXT) return;       // PDF onayı daha gösterilmiyor
+            TextPayload message = waitingTexts.remove(delivery.id());
+            if (message != null) listener.onTextDelivered(message.id(), message.text());
+        } catch (ProtocolException e) {
+            listener.onServerError("BAD_DELIVERED_FRAME");
+        }
+    }
+
+    // Sunucuya "aldım" der. Ayrı thread de , çünkü okuma thread i yazmayı beklerse
+    // iki taraf aynı anda büyük dosya yollarken birbirini kilitleyebilir
+    private void confirm(DeliveryPayload delivery, SessionCrypto crypto) {
+        Thread.startVirtualThread(() -> {
+            try {
+                sendDelivered(delivery, crypto);
+            } catch (IOException ignored) {
+                // Bağlantı kopmuştur , okuma thread i bunu zaten bildirir
+            }
+        });
+    }
+
+    // Bu arada yeniden bağlanıldıysa eski mesajın onayı yollanmaz
+    private synchronized void sendDelivered(DeliveryPayload delivery, SessionCrypto crypto) throws IOException {
+        if (session == crypto) send(new Frame(MessageType.DELIVERED, delivery.encode()));
     }
 
     // PDF in bilgileri geldiğinde , parçalar için geçici dosya kullanılır
