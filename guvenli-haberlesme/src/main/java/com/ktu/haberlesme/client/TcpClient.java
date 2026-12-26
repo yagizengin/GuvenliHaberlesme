@@ -77,6 +77,11 @@ public class TcpClient implements Closeable {
     // Şifreli yollanan ve "iletildi" onayı beklenen metinler , UUID ile bulunur
     private final Map<UUID, TextPayload> waitingTexts = new ConcurrentHashMap<>();
 
+    // Aynısı PDF ler için , -file- kullanıcının seçtiği dosyadır
+    private record SentPdf(String to, Path file) {}
+    private final Map<UUID, SentPdf> waitingPdfs = new ConcurrentHashMap<>();
+    private volatile UUID sendingPdf;            // şu an yollanan PDF in kimliği , yoksa null
+
     // Alınmakta olan PDF , yoksa üçü de null. Sadece okuma thread i kullanır
     private FileStartPayload incomingPdf;
     private PdfReceiver pdfReceiver;
@@ -197,15 +202,33 @@ public class TcpClient implements Closeable {
         }
     }
 
-    // Alıcıya PDF yollar, dosyanın tamamı sunucuya yazılınca döner
+    // Alıcıya PDF yollar 
+    //dosyanın tamamı sunucuya yazılınca döner
+
     // Dosya uygun değilse IOException, sunucu reddederse hata koduyla ProtocolException atar
+
     // Son parçadan sonra gelen hata ClientListener.onServerError ile bildirilir
+
+    // Şifreli bağlantıda sonucu onPdfDelivered veya onPdfNotDelivered bildirir
+    
     public void sendPdf(String recipient, Path file) throws IOException {
         synchronized (pdfLock) {
             if (!isConnected()) throw new IllegalStateException("Bağlı değil");
             if (!pdfSupported) throw new IOException("Sunucu PDF aktarımını kabul etmedi");
+            UUID id = UUID.randomUUID();
             pdfError = null;
-            new PdfSender(this::send, () -> pdfError).send(recipient, file);
+            sendingPdf = id;
+            synchronized (this) {
+                if (session != null) waitingPdfs.put(id, new SentPdf(recipient, file));
+            }
+            try {
+                new PdfSender(this::send, () -> pdfError).send(id, recipient, file);
+            } catch (IOException | RuntimeException e) {
+                waitingPdfs.remove(id);         // tamamı gitmedi , onay da gelmez
+                throw e;
+            } finally {
+                sendingPdf = null;
+            }
         }
     }
 
@@ -274,7 +297,7 @@ public class TcpClient implements Closeable {
             reason = "Bağlantı hatası: " + e.getMessage();
         } finally {
             try { socket.close(); } catch (IOException ignored) {}      //dosya tam gelmediyse kalanı siler , hata döndürür
-            closeSession(crypto);
+            closeSession(crypto);                                           //bağlantı bitince listeyi siler
             failPdf("Bağlantı kapandı, dosya yarım kaldı");
             listener.onDisconnected(closing ? null : reason);
         }
@@ -284,6 +307,7 @@ public class TcpClient implements Closeable {
     private synchronized void closeSession(SessionCrypto crypto) {
         if (crypto != null) crypto.close();
         waitingTexts.clear();
+        waitingPdfs.clear();
     }
 
     // crypto şifresiz bağlantıda null dır
@@ -320,7 +344,7 @@ public class TcpClient implements Closeable {
             }
             case FILE_START -> startPdf(frame);
             case FILE_CHUNK -> appendPdf(frame);        
-            case FILE_END -> finishPdf(frame);
+            case FILE_END -> finishPdf(frame, crypto);
             default -> listener.onServerError("UNEXPECTED_FRAME_" + frame.type());
         }
     }
@@ -330,34 +354,44 @@ public class TcpClient implements Closeable {
         listener.onServerError(code);
     }
 
-    // Şifreli bağlantıda hata KOD|TEXT|uuid veya KOD|PDF|uuid olabilir , uuid hangi gönderim olduğunu söyler
-
-    // Bir gönderimle ilgisi olmayan hatalar yinede gelir ama sadece KOD olarak 
-
-    private void handleSecureError(String error) {
+    
+    private void handleSecureError(String error) {              // handlePdfError ve handleSecureError hatayı dogru mesaja ay da pdf e bağlar 
         String[] parts = error.split("\\|");
-        if (parts.length == 3 && parts[1].equals("PDF")) {
-            handleError(parts[0]);
-            return;
-        }
-
-        TextPayload message = null;
-        if (parts.length == 3 && parts[1].equals("TEXT")) {
+        UUID id = null;
+        if (parts.length == 3) {
             try {
-                message = waitingTexts.remove(UUID.fromString(parts[2]));
+                id = UUID.fromString(parts[2]);
             } catch (IllegalArgumentException e) {
                 // UUID okunamadı , hata olduğu gibi döndürülür
             }
         }
+        if (id != null && parts[1].equals("PDF")) {
+            handlePdfError(id, parts[0]);                      // handlePdfError ve handleSecureError hatayı dogru mesaja ay da pdf e bağlar   
+            return;
+        }
+
+        TextPayload message = id != null && parts[1].equals("TEXT") ? waitingTexts.remove(id) : null;
         if (message == null) handleError(error);
         else listener.onTextFailed(message.id(), message.text(), parts[0]);
     }
 
-    // Alıcı metni aldı , listede olmayan onay yok sayılır  
+    // Hata sadece kendi PDF ini durdurur , o sırada başka PDF yollanıyorsa o devam eder
+    private void handlePdfError(UUID id, String code) {
+        if (id.equals(sendingPdf)) pdfError = code;
+        SentPdf pdf = waitingPdfs.remove(id);
+        if (pdf == null) listener.onServerError(code);
+        else listener.onPdfNotDelivered(pdf.to(), pdf.file(), code);
+    }
+
+    // Alıcı metni veya PDF i aldı onay istiyor , listede olmayan onay yok sayılır  
     private void handleDelivered(Frame frame) {
         try {
             DeliveryPayload delivery = DeliveryPayload.decode(frame.payload());
-            if (delivery.kind() != Kind.TEXT) return;       // PDF onayı daha gösterilmiyor
+            if (delivery.kind() == Kind.PDF) {
+                SentPdf pdf = waitingPdfs.remove(delivery.id());
+                if (pdf != null) listener.onPdfDelivered(pdf.to(), pdf.file());
+                return;
+            }
             TextPayload message = waitingTexts.remove(delivery.id());
             if (message != null) listener.onTextDelivered(message.id(), message.text());
         } catch (ProtocolException e) {
@@ -415,14 +449,17 @@ public class TcpClient implements Closeable {
     }
 
     // Boyut ve SHA-256 doğruysa PDF i kaydeder
-    private void finishPdf(Frame frame) {
+    
+    private void finishPdf(Frame frame, SessionCrypto crypto) {  // finishPdf Şifreli bağlantıda pdf i  "aldım" der , kaydedilemeyen PDF e onay verilmez    
         if (pdfReceiver == null) return;
         try {
             Path checked = pdfReceiver.finish(FileEndPayload.decode(frame.payload()));
             Path saved = incomingSaver.save(checked, incomingPdf.fileName());
             String from = incomingPdf.peerId();
+            UUID id = incomingPdf.transferId();
             clearPdf();
             listener.onPdfReceived(from, saved);
+            if (crypto != null) confirm(new DeliveryPayload(Kind.PDF, id), crypto);
         } catch (IOException e) {
             failPdf(pdfErrorText(e));
         }

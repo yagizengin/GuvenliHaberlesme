@@ -36,4 +36,15 @@ public interface ClientListener {
     // PDF alınamadı , hiçbir şey kaydedilmedi 
     default void onPdfFailed(String from, String fileName, String reason) {}
 
+
+
+    
+    // Şifreli yollanan PDF alıcıda kaydedildi 
+    default void onPdfDelivered(String to, Path file) {}
+
+    // Şifreli yollanan PDF ulaşmadı , yazılmazsa sadece hata kodu döner
+    default void onPdfNotDelivered(String to, Path file, String code) {
+        onServerError(code);
+    }
+
 }

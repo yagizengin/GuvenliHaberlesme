@@ -42,13 +42,19 @@ final class PdfSender {
     }
 
     // Dosya uygun değilse IOException atar
-    // Sunucu aktarımı reddederse kalanı göndermez , hata kodu ile ProtocolException atar
+
+    // Sunucu aktarımı reddederse kalanı göndermez , hata kodu ile -ProtocolException- atar
+
     void send(String recipient, Path file) throws IOException {
+        send(UUID.randomUUID(), recipient, file);
+    }
+
+    // transferId dışarıdan verilir , gelen onay ve hata bu kimlikle hangi PDF olduğunu söyler
+    void send(UUID transferId, String recipient, Path file) throws IOException {
         String name = checkFile(file);
         MessageDigest digest = sha256();
         long size = readForDigest(file, digest);
 
-        UUID transferId = UUID.randomUUID();
         FileStartPayload start = new FileStartPayload(transferId, recipient, name, size, digest.digest());
 
         output.send(new Frame(MessageType.FILE_START, start.encode()));
