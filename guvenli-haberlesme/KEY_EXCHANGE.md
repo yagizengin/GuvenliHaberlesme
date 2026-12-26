@@ -1,22 +1,23 @@
 # Anahtar paylaşımı
 
-**Son güncelleme:** 24 Aralık 2026
+**Son güncelleme:** 26 Aralık 2026
 
-Bu belge `com.ktu.haberlesme.crypto` sınıflarının sunucu ve istemcide v2 protokolüne nasıl bağlanacağını anlatır. Çerçeve kodları, yöntem kimlikleri, anahtar türetme, `KEY_READY` ve güvenli kayıt biçimi ekipçe onaylanmıştır.
+Bu belge `com.ktu.haberlesme.crypto` sınıflarının sunucu ve istemcide v2 protokolüne nasıl bağlandığını anlatır. Çerçeve kodları, yöntem kimlikleri, anahtar türetme, `KEY_READY` ve güvenli kayıt biçimi ekipçe onaylanmıştır.
 
 ## Uygulama durumu
 
-Belge onaylanan tasarımı anlatır. Kodda bugün bulunan ve eksik olan parçalar:
+Belgede anlatılan parçaların koddaki yeri:
 
 | Parça | Durum |
 | --- | --- |
 | Dört yöntemle üç oturum anahtarını kurma | Kodda var, birim testleri bellek içi kanalla çalışır. |
 | HKDF `info` değeri | Kodda v2.2 biçimi var, RSA ve ECDH vektörleriyle test edilir. |
-| Kayıt HMAC'i ve onay anahtarları | `SessionKeys` içinde var. Bunları kullanan kod henüz yazılmadı. |
-| 11–14 çerçeve kodları | `MessageType` içinde henüz yok. |
-| Soket üzerinden el sıkışma, `KEY_READY` | Henüz yazılmadı. |
+| Kayıt HMAC'i ve onay anahtarları | `SessionKeys` içinde var. `SessionCrypto` ikisini de kullanır. |
+| 11–14 çerçeve kodları | `MessageType` içinde var. |
+| Soket üzerinden el sıkışma, `KEY_READY` | Kodda var. Sunucuda `ServerHandshake`, istemcide `SecureHandshake`. Dört yöntem yerel soket üzerinden test edilir. |
 | Manuel AES-128, CBC ve PKCS#7 | Kodda var (`AesCbc`), JDK çıktısıyla karşılaştırılır. |
-| Güvenli kayıt (sıra, yön ve HMAC ile koruma) | Henüz yazılmadı. |
+| Güvenli kayıt (sıra, yön ve HMAC ile koruma) | `SessionCrypto` içinde var. Sunucu ve istemci metin, PDF ve teslim onayında kullanır. |
+| Ölçüm aracı | `HandshakeBenchmark` içinde var. |
 
 ## Kapsam
 
@@ -33,6 +34,9 @@ Belge onaylanan tasarımı anlatır. Kodda bugün bulunan ve eksik olan parçala
 | `KeyUtils` | AES anahtarı üretimi ve HKDF-SHA-256 ile AES, kayıt HMAC'i ve onay anahtarlarını türetme. |
 | `KeyExchange` | Dört yöntemin el sıkışma sırasını yürüten arayüz. Soketi ve `MessageType`'ı bilmez, mesajları `KeyExchange.Channel` üzerinden yollar. |
 | `SessionKeys` | Bir bağlantının sonuç anahtarları. Yöntemi, AES anahtarını, kayıt HMAC anahtarını ve onay anahtarını tutar. |
+| `SessionCrypto` | `KEY_READY` etiketini hesaplar, güvenli kayıtları korur ve açar. İki yönün sayaçlarını tutar. |
+| `FrameChannel`, `Transcript` | `KeyExchange.Channel` adımlarını v2 çerçevelerine çevirme ve `T` özetini hesaplama. |
+| `ServerHandshake`, `SecureHandshake` | El sıkışmanın sunucu ve istemci tarafı. |
 | `KeyExchangeMetrics` | Ölçüm örnekleri ve 10 ölçümün ortalaması. `Method` sıralaması ve `id()` ile verilen yöntem baytları da buradadır. |
 
 ### `KeyExchange`
@@ -45,7 +49,7 @@ SessionKeys keys = exchange.establishClient(channel); // istemcide
 
 - `forMethod(Method)` dört yöntemden birini döndürür. Uygulamalar durum tutmaz, her çağrı yeni anahtar malzemesi üretir.
 - `establishServer(Channel)` ve `establishClient(Channel)` el sıkışma bitene kadar bloklar. Hata durumunda `GeneralSecurityException` veya `IOException` atar.
-- `Channel` iki metot içerir: `send(Step, byte[])` ve `receive(Step expected)`. `Step.PUBLIC` açık anahtarı, `Step.DATA` şifreli AES anahtarını veya kapsülü belirtir. Beklenen adım gelmezse `receive` `ProtocolException` atar.
+- `Channel` mesajları `send(Step, byte[])` ve `receive(Step expected)` ile taşır. `Step.PUBLIC` açık anahtarı, `Step.DATA` şifreli AES anahtarını veya kapsülü belirtir. Beklenen adım gelmezse `receive` `ProtocolException` atar. `keyGenerated(long nanos)` o ucun anahtar üretim süresini ölçüm için bildirir.
 
 ### `SessionKeys`
 
@@ -98,7 +102,7 @@ SessionKeys keys = exchange.establishClient(channel); // istemcide
 ```
 
 - Yönlendirme açılmadan önce o bağlantıdan `TEXT` ve `FILE_*` kabul edilmez, o bağlantıya başka istemcinin verisi iletilmez.
-- Her uçta başarılı TCP bağlantısından oturumun hazır olmasına kadar **toplam 10 saniye** vardır. Süre her okumada yeniden başlamaz.
+- Her uçta oturumun hazır olması için **toplam 10 saniye** vardır. Sunucuda süre bağlantı kabul edilince, istemcide TCP bağlantısı açılmadan hemen önce başlar. Her okumada yeniden başlamaz.
 - Yanlış yöntem, yanlış sıra, geçersiz veri, onay hatası veya zaman aşımında bağlantı kapanır. Yöntem değiştirmek için yeni bağlantı açılır.
 
 | Yöntem | 1. sunucu → istemci | 2. istemci → sunucu | Anahtar |
@@ -151,7 +155,7 @@ T      = SHA-256(HELLO || WELCOME || KEY_START || KEY_PUBLIC || son istemci anah
 
 ## Güvenli kayıt biçimi
 
-Son `KEY_READY` sonrasında `CAPABILITIES`, metin, PDF, teslim onayı ve hata çerçeveleri bu biçimle taşınır. V2 başlığı ve tür baytı aynı kalır, yalnızca yük korunur.
+Son `KEY_READY` sonrasında `CAPABILITIES`, metin, PDF, teslim onayı, hata ve `QUIT` çerçeveleri bu biçimle taşınır. V2 başlığı ve tür baytı aynı kalır, yalnızca yük korunur.
 
 ```text
 yük    = sıra (8 bayt, big-endian) || IV (16) || şifreli yük || HMAC etiketi (32)
@@ -167,90 +171,40 @@ etiket = HMAC-SHA-256(kayıt HMAC anahtarı, v2 başlığı (6) || yön baytı |
 
 ## Sunucu ve istemcide kullanım
 
-`Channel`, `Step.PUBLIC` adımını `KEY_PUBLIC`, `Step.DATA` adımını `KEY_DATA` çerçevesine eşler. Aşağıdaki sınıf entegrasyonda yazılacak örnektir. `MessageType` içine 11–14 kodları eklendikten sonra derlenir. `Transcript` da yazılacak bir yardımcıdır: verilen çerçeveleri 6 baytlık başlıklarıyla SHA-256'ya ekler ve `T` değerini üretir.
+`FrameChannel`, `Step.PUBLIC` adımını `KEY_PUBLIC`, `Step.DATA` adımını `KEY_DATA` çerçevesine eşler. `KEY_PUBLIC` yükü 1–4096 bayt, `KEY_DATA` yükü 256 veya 1088 bayt olmalıdır. Gönderilen ve alınan anahtar çerçevelerini `Transcript` nesnesine ekler. `Transcript` çerçeveleri 6 baytlık başlıklarıyla SHA-256'ya katar ve `T` değerini üretir.
 
-```java
-final class FrameChannel implements KeyExchange.Channel {
-    private final DataInputStream in;
-    private final DataOutputStream out;
-    private final Transcript transcript;
+### Sunucu, `ServerHandshake`
 
-    FrameChannel(DataInputStream in, DataOutputStream out, Transcript transcript) {
-        this.in = in;
-        this.out = out;
-        this.transcript = transcript;
-    }
+`ClientHandler`, güvenli modda `WELCOME` çerçevesini yazdıktan sonra `ServerHandshake.establish(hello, welcome)` çağırır.
 
-    @Override
-    public void send(KeyExchange.Step step, byte[] payload) throws IOException {
-        MessageType type = step == KeyExchange.Step.PUBLIC
-            ? MessageType.KEY_PUBLIC : MessageType.KEY_DATA;
-        Frame frame = new Frame(type, payload);
-        FrameCodec.write(out, frame);
-        transcript.add(frame);
-    }
+1. `HELLO`, `WELCOME` ve gelen `KEY_START` özete eklenir. Yöntem baytı 1–4 dışındaysa el sıkışma reddedilir.
+2. `KeyExchange.forMethod(method).establishServer(channel)` oturum anahtarlarını kurar.
+3. İstemcinin `KEY_READY` etiketi doğrulanır, sunucunun etiketi gönderilir ve `SessionCrypto` döner.
+4. `ClientHandler` istemciyi ancak bundan sonra yönlendirmeye açar.
 
-    @Override
-    public byte[] receive(KeyExchange.Step expected) throws IOException {
-        Frame frame = FrameCodec.read(in);
-        if (frame == null) throw new EOFException("Connection closed during key exchange");
-        MessageType type = expected == KeyExchange.Step.PUBLIC
-            ? MessageType.KEY_PUBLIC : MessageType.KEY_DATA;
-        if (frame.type() != type) throw new ProtocolException("Expected " + type);
-        transcript.add(frame);
-        return frame.payload();
-    }
-}
-```
+| Hata kodu | Durum |
+| --- | --- |
+| `MODE_MISMATCH` | `WELCOME` sonrasında `KEY_START` gelmedi veya şifresiz sunucuya anahtar çerçevesi geldi. |
+| `UNSUPPORTED_KEY_METHOD` | Yöntem baytı geçersiz. |
+| `KEY_EXCHANGE_FAILED` | Anahtar mesajı okunamadı, geçersiz veya sırası yanlış. |
+| `KEY_CONFIRM_FAILED` | İstemcinin `KEY_READY` etiketi yanlış veya gelmedi. |
 
-### Sunucu, `ClientHandler`
+- Bu hatalarda sunucu kodu açık bir `ERROR` çerçevesiyle göndermeyi dener ve bağlantıyı kapatır. Onay tamamlanmadıysa kurulan anahtarlar silinir.
+- A'dan gelen veri A'nın `SessionCrypto` nesnesiyle çözülür, B'ye gitmeden önce B'nin nesnesiyle yeniden korunur.
+- Bağlantı kapanırken `SessionCrypto.close()` anahtarları `SessionKeys.destroy()` ile siler.
 
-`HELLO` ve `WELCOME` çerçeveleri `transcript` içine eklenmiş durumdadır. `WELCOME` sonrasında `KEY_START` gelirse:
+### İstemci, `SecureHandshake`
 
-```java
-Method method = methodFromId(frame.payload());       // 1..4, aksi halde bağlantı kapanır
-transcript.add(frame);                               // KEY_START
-SessionKeys keys = KeyExchange.forMethod(method)
-    .establishServer(new FrameChannel(reader, writer, transcript));
-byte[] t = transcript.digest();
-Frame ready = FrameCodec.read(reader);
-if (ready == null || ready.type() != MessageType.KEY_READY
-        || !MessageDigest.isEqual(ready.payload(), confirmTag(keys, CLIENT_ROLE, t))) {
-    throw new ProtocolException("Key confirmation failed");
-}
-send(new Frame(MessageType.KEY_READY, confirmTag(keys, SERVER_ROLE, t)));
-this.sessionKeys = keys;                             // yönlendirme bundan sonra açılır
-```
+`TcpClient`, `WELCOME` çerçevesini aldıktan sonra `SecureHandshake.establish(hello, welcome, method)` çağırır.
 
-- `GeneralSecurityException`, `ProtocolException` veya zaman aşımında anahtarlar silinir ve bağlantı kapanır.
-- A'dan gelen veri A'nın `SessionKeys` nesnesiyle çözülür, B'ye gitmeden önce B'nin nesnesiyle yeniden korunur.
-- Bağlantı kapanırken `sessionKeys.destroy()` çağrılır.
+1. `KEY_START` gönderilir ve `KeyExchange.forMethod(method).establishClient(channel)` oturum anahtarlarını kurar.
+2. İstemci kendi `KEY_READY` etiketini gönderir, ardından sunucunun etiketini doğrular.
+3. `SessionCrypto` döner. Sonraki bütün çerçeveler bu nesneyle korunur.
 
-### İstemci, `TcpClient`
-
-```java
-clientId = register(id);                             // HELLO ve WELCOME transcript'e eklenir
-if (secure) {
-    Frame start = new Frame(MessageType.KEY_START, new byte[] {methodId});
-    send(start);
-    transcript.add(start);
-    SessionKeys keys = KeyExchange.forMethod(method)
-        .establishClient(new FrameChannel(in, out, transcript));
-    byte[] t = transcript.digest();
-    send(new Frame(MessageType.KEY_READY, confirmTag(keys, CLIENT_ROLE, t)));
-    Frame ready = FrameCodec.read(in);
-    if (ready == null || ready.type() != MessageType.KEY_READY
-            || !MessageDigest.isEqual(ready.payload(), confirmTag(keys, SERVER_ROLE, t))) {
-        throw new ProtocolException("Key confirmation failed");
-    }
-    this.sessionKeys = keys;                         // oturum hazır
-}
-startReader();
-```
-
-- **El sıkışma `startReader()` çağrısından önce bitmelidir.** Okuma iş parçacığı önce başlarsa `KEY_PUBLIC` ve `KEY_READY` çerçevelerini o tüketir ve el sıkışma kilitlenir.
-- 10 saniyelik sınır toplam süredir. `setSoTimeout` tek bir okumayı sınırladığı için her okumadan önce kalan süreye göre ayarlamak da yetmeyebilir. Süre dolunca soketi kapatan bir zamanlayıcı toplam sınırı kesin uygular.
-- Ölçüm için soketlerin `setTcpNoDelay(true)` ile açılması ve çıkış akışının `BufferedOutputStream` ile tamponlanması önerilir. İstemcide ikisi de var, sunucuda henüz yok. `FrameCodec.write` her çerçeveyi dört ayrı yazmayla gönderir ve sonunda `flush()` çağırır. Tampon olmadan bu yazmalar ayrı TCP segmentlerine bölünebilir ve Nagle ile gecikmeli ACK birleşince her turda onlarca milisaniye yapay gecikme oluşur. Bu durum hem süre ölçümünü hem Wireshark'taki paket sayısını bozar.
+- **El sıkışma `startReader()` çağrısından önce biter.** Okuma iş parçacığı önce başlasaydı `KEY_PUBLIC` ve `KEY_READY` çerçevelerini o tüketir ve el sıkışma kilitlenirdi.
+- 10 saniyelik toplam sınırı iki uçta da ayrı bir zamanlayıcı uygular. Süre dolunca soketi kapatır. `setSoTimeout` tek bir okumayı sınırladığı için toplam süreyi tek başına sağlamaz.
+- Güvenli bağlantı kurulamazsa istemci kendiliğinden şifresiz bağlantıya geçmez.
+- İki uçta da `setTcpNoDelay(true)` açıktır ve çıkış akışı 131.076 baytlık `BufferedOutputStream` ile tamponlanır. `FrameCodec.write` başlığı ve yükü ayrı yazar, sonunda `flush()` çağırır. Tampon olmadan bu yazmalar ayrı TCP segmentlerine bölünebilir ve Nagle ile gecikmeli ACK birleşince yapay gecikme oluşabilir. Bu durum hem süre ölçümünü hem Wireshark'taki paket sayısını bozar.
 
 ## Bozuk veri ve anahtar onayı
 
@@ -270,13 +224,24 @@ Bu belgedeki akış ortadaki adam saldırısını engellemez. Saldırgan iki uç
 
 ## Ölçümler
 
-`KeyExchangeMetrics.Sample` için süreler nanosaniye cinsinden kaydedilir. Anahtar üretimine hangi işlemlerin dahil edildiği belirtilir. Ağ üzerindeki değişim süresi, istemcide `KEY_START` gönderiminden sunucunun `KEY_READY` etiketinin doğrulanmasına kadar ölçülür. Bu sınırlar ve ısınma sayısı öneridir, ölçüm ayarları ekip teyidi bekliyor.
+`HandshakeBenchmark` dört yöntemi çalışan bir güvenli sunucuya karşı ölçer. Her deneme ayrı bir bağlantıdır. Yöntem başına önce kaydedilmeyen 10 ısınma bağlantısı, sonra kaydedilen 10 deneme yapılır. Çalıştırma komutu depo kökündeki [README](../README.md#anahtar-değişimi-ölçümü) dosyasındadır.
+
+Süreler nanosaniye cinsinden kaydedilir. El sıkışma süresi, istemcide `KEY_START` gönderiminden hemen önce başlar ve sunucunun `KEY_READY` etiketi doğrulanınca biter. İki ucun anahtar üretimi bu sürenin içindedir, bu yüzden üretim süresi ayrıca eklenmez.
+
+| Uç | Üretim süresine giren işlem |
+| --- | --- |
+| Sunucu | Dört yöntemde de anahtar çifti üretimi |
+| İstemci, RSA | AES anahtarı üretimi |
+| İstemci, DH ve ECDH | Anahtar çifti üretimi |
+| İstemci, ML-KEM | Kapsülleme ve ortak sırdan oturum anahtarlarının türetilmesi |
+
+İstemcinin üretim süresi CSV dosyasına, sunucununki sunucu çıktısına `serverGenerationNanos` olarak yazılır. İki kayıt istemci portuyla eşleştirilir.
 
 Uygulama baytları hesaplanırken iki yöndeki anahtar paylaşımı çerçeveleri, iki `KEY_READY` dâhil sayılır. v2'de her çerçeve, içerik boyutuna ek olarak 6 bayt başlık taşır. TCP/IP başlıkları bu sayıya dahil değildir. Ağ paket boyutu Wireshark ile ayrıca ölçülür. Her yöntem için 10 örnek `averageOfTen` metoduna verilir.
 
 ## HKDF-SHA-256 test vektörleri
 
-Değerler sabit örnek girdilerle hesaplandı. Python `hmac` ile OpenSSL'in ve JDK 27'nin sonuçları aynı çıktı. RSA ve ECDH anahtarları `SessionKeysTest` içinde beklenen değer olarak kullanılır. `KEY_READY` etiketleri ve güvenli kayıt örneği, bu parçalar yazılınca testlere eklenecektir. Girdiler yalnızca test içindir, tüm değerler onaltılıktır.
+Değerler sabit örnek girdilerle hesaplandı. Python `hmac` ile OpenSSL'in ve JDK 27'nin sonuçları aynı çıktı. RSA ve ECDH anahtarları `SessionKeysTest` içinde beklenen değer olarak kullanılır. `KEY_READY` etiketleri ve güvenli kayıt örneği testlerde sabit değer olarak henüz yer almaz. Girdiler yalnızca test içindir, tüm değerler onaltılıktır.
 
 `T` iki örnekte de `202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f` alındı. Bu gerçek bir el sıkışmanın özeti değildir.
 
@@ -326,19 +291,21 @@ mvn test
 
 `KeyExchangeTest` dört yöntemde iki ucun aynı üç anahtarı ürettiğini, her bağlantının yeni anahtar aldığını ve bozuk mesajın hiçbir zaman eşleşen anahtarla bitmediğini dener. `KeyHelpersTest` yanlış boyutlu, yanlış gruplu veya bozuk girdilerin reddedildiğini, `SessionKeysTest` anahtarların belgedeki vektörlerle eşleştiğini, kopyalanmasını ve silinmesini dener.
 
+`SecureHandshakeTest` dört yöntemi yerel soket üzerinden sunucu koduyla dener, yanlış etiketin ve bozuk açık anahtarın reddedildiğini gösterir. `SecureConnectTest` istemcinin şifreli bağlantısını, süre sınırını ve değiştirilmiş kaydın reddini, `SecureTextTest` ve `SecurePdfTest` şifreli metin, PDF ve teslim onayını, `HandshakeBenchmarkTest` ölçüm aracını dener.
+
 ## Diğer parçalarla sözleşme
 
 1. **Manuel AES:** `SessionKeys.aesKey()` 16 baytlık AES-128 anahtarını döndürür. Manuel AES bu baytları doğrudan kullanır, ek türetme yapmaz. CBC ve PKCS#7 `AesCbc` içindedir.
 2. **Anahtarın kapsamı:** Üç anahtar da yalnızca o bağlantıya aittir. Sunucu A'nın kaydını A'nın anahtarlarıyla doğrulayıp çözer, B'ye B'nin anahtarlarıyla, B'nin sayacıyla ve yeni IV ile yeniden korur.
-3. **Yağız için, sunucu:** İki yönlü `KEY_READY` bitmeden yönlendirme açılmaz. Çıkış akışının tamponlanması ve `setTcpNoDelay(true)` önerilir.
-4. **Resul için, istemci:** El sıkışma `startReader()` çağrısından önce tamamlanmalı. Okuma iş parçacığı önce başlarsa anahtar çerçevelerini tüketir.
+3. **Sunucu:** İki yönlü `KEY_READY` bitmeden yönlendirme açılmaz.
+4. **İstemci:** El sıkışma `startReader()` çağrısından önce tamamlanır.
 
 ## Ekip teyidi bekleyenler
 
-Bu konular kesinleşmedi, uygulamadan önce ekipçe karara bağlanır.
+Aşağıdaki seçimler kodda uygulandı, ekip teyidi bekliyor.
 
-- `KEY_PUBLIC` yükü için üst sınır. Öneri 4096 bayt.
-- Sunucuda güvenli veya şifresiz modun nasıl seçileceği ve mod uyuşmazlığı.
-- El sıkışma ve kayıt hatalarında `ERROR` ile gönderilecek hata kodları.
-- Güven varsayımı. Öneri ilk teslimde bilinen sunucu adresi ve kontrollü laboratuvar ağı, sunucu kimliğini doğrulama sonraki sürüme kalır.
-- Ölçüm ayarları: ısınma sayısı, tampon boyutu ve süre sınırları.
+- `KEY_PUBLIC` yükü için üst sınır 4096 bayt.
+- Sunucu her çalıştırmada tek modda açılır. Argümansız veya `--mode=secure` ile güvenli, `--mode=plain` ile şifresizdir. Mod uyuşmazlığında bağlantı kapanır.
+- El sıkışma hata kodları yukarıdaki tablodadır. Bozuk güvenli kayıtta sunucu `INVALID_SECURE_RECORD` gönderir ve bağlantı kapanır.
+- Sunucu kimliği doğrulanmaz. Bilinen sunucu adresi ve kontrollü laboratuvar ağı varsayılır, kimlik doğrulama sonraki sürüme kalır.
+- Ölçümde yöntem başına 10 ısınma ve 10 kayıtlı deneme, 131.076 baytlık çıkış tamponu kullanılır. TCP bağlantısı ve her okuma için ayrı ayrı 10 saniyelik zaman aşımı vardır.

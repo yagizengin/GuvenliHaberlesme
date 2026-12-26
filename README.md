@@ -81,6 +81,16 @@ AES-128 kütüphanesiz yazıldı : S-box , anahtar genişletme , tur işlemleri 
 mvn "-Dtest=Aes*Test" test
 ```
 
+## Anahtar değişimi ölçümü
+
+Sunucuyu 1. bilgisayarda güvenli modda açın. 2. bilgisayarda aşağıdaki komutu çalıştırın. `SUNUCU_IP` yerine 1. bilgisayarın IP adresini yazın.
+
+```sh
+java -cp target/classes com.ktu.haberlesme.benchmark.HandshakeBenchmark SUNUCU_IP 1881 olcum.csv
+```
+
+Araç RSA, DH, ECDH ve ML-KEM'in her biri için önce 10 ısınma bağlantısı açar, sonra 10 ölçüm yapar. İstemcinin anahtar üretim süresini, el sıkışma süresini ve gönderilip alınan bayt sayısını ölçer. Ortalamaları ekrana, her ölçümü CSV dosyasına yazar. Aynı adda bir dosya varsa ölçüm başlamaz. Sunucunun anahtar üretim süresi sunucu çıktısında `serverGenerationNanos` olarak görünür.
+
 ## Doğrulama
 
 `mvn test` birim testlerini çalıştırır. Test dosyalarının bulunduğu çalışma kopyasında yerel TCP testlerini de çalıştırmak için aşağıdaki komutu kullanın.
