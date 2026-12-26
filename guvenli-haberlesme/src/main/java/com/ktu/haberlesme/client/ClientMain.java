@@ -9,6 +9,8 @@ import java.net.ProtocolException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 
+import com.ktu.haberlesme.crypto.KeyExchangeMetrics.Method;
+
 
 
 //sadece konsol katmanı ClientListener'ı uygulayıp gelenleri ekrana yazar 
@@ -40,15 +42,18 @@ public class ClientMain implements ClientListener {
                 return;
             }
 
+            int type = askConnectionType();
+            Method method = ClientWindow.methodAt(type);
+
             TcpClient client = new TcpClient(this);
-            client.connect(host, port, id);
-            out.println("Kayıt tamam: " + client.getClientId());
+            client.connect(host, port, id, method);
+            out.println("Kayıt tamam: " + client.getClientId() + " , bağlantı: " + ClientWindow.CONNECTION_TYPES.get(type));
             out.println("Mesaj için alici|metin yazın, çıkmak için /quit.");
             inputLoop(client);
         } catch (NumberFormatException e) {
             out.println("Geçersiz port.");
         } catch (ProtocolException e) {
-            out.println("Kayıt reddedildi: " + e.getMessage());
+            out.println("Bağlantı reddedildi: " + ClientWindow.explain(e.getMessage()));
         } catch (IOException e) {
             out.println("Bağlantı kurulamadı: " + e.getMessage());
         }
@@ -87,7 +92,19 @@ public class ClientMain implements ClientListener {
     // clientListener gelen hata kodunu yazdirir
     @Override
     public void onServerError(String code) {
-        out.println("HATA: " + code);
+        out.println("HATA: " + ClientWindow.explain(code));
+    }
+
+    // clientListener şifreli yollanan mesaj alıcıya ulaşınca yazdirir
+    @Override
+    public void onTextDelivered(String to, String text) {
+        out.println("   iletildi -> " + to + ": " + text);
+    }
+
+    // clientListener şifreli yollanan mesaj ulaşmazsa nedenini yazdirir
+    @Override
+    public void onTextFailed(String to, String text, String code) {
+        out.println("   İLETİLMEDİ -> " + to + ": " + text + "  (" + ClientWindow.explain(code) + ")");
     }
 
     // clientListener(Interface) gelen PDF in kaydedildiği yeri yazdirir 
@@ -110,6 +127,17 @@ public class ClientMain implements ClientListener {
         } else {
             out.println(reason);
             System.exit(0);
+        }
+    }
+
+    // Penceredeki seçimin aynısı , listedeki sırayı döndürür. Enter ile geçilirse RSA
+    private int askConnectionType() throws IOException {
+        int count = ClientWindow.CONNECTION_TYPES.size();
+        for (int i = 0; i < count; i++) out.println((i + 1) + " = " + ClientWindow.CONNECTION_TYPES.get(i));
+        while (true) {
+            String answer = ask("Bağlantı türü [1]: ", "1");
+            if (answer.matches("[1-" + count + "]")) return Integer.parseInt(answer) - 1;
+            out.println("1-" + count + " arasında bir sayı yazın.");
         }
     }
 

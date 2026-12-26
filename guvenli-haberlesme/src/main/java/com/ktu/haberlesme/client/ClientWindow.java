@@ -32,6 +32,8 @@ import javax.swing.UIManager;
 import javax.swing.WindowConstants;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
+import com.ktu.haberlesme.crypto.KeyExchangeMetrics.Method;
+
 // Butonlu pencere , ağ işini TcpClient yapar , bu sınıf sadece ekranı yönetir
 // Swing kuralı: ekran sadece Swing in kendi thread'inde değişir , ağ işi ise başka thread de çalışır
 
@@ -40,6 +42,9 @@ public class ClientWindow implements ClientListener {
 
     private static final String DEFAULT_HOST = "127.0.0.1";
     private static final String DEFAULT_PORT = "1881";
+
+    // Bağlantı türleri , sırası methodAt ile aynı olmalı. Terminal istemcisi de bunu kullanır
+    static final List<String> CONNECTION_TYPES = List.of("RSA", "DH", "ECDH", "ML-KEM", "Şifresiz");
 
     private final TcpClient client = new TcpClient(this);
 
@@ -54,6 +59,7 @@ public class ClientWindow implements ClientListener {
     private final JButton findButton = new JButton("Sunucu bul");
     private final JTextField portField = new JTextField(DEFAULT_PORT, 5);
     private final JTextField idField = new JTextField(10);
+    private final JComboBox<String> typeBox = new JComboBox<>(CONNECTION_TYPES.toArray(new String[0]));
     private final JButton connectButton = new JButton("Bağlan");
     private final JTextArea chatArea = new JTextArea(18, 60);
     private final JTextField recipientField = new JTextField(10);
@@ -143,7 +149,8 @@ public class ClientWindow implements ClientListener {
         bottom.add(statusRow, BorderLayout.SOUTH);
 
         frame.add(row(new JLabel("Adres:"), hostBox, findButton, new JLabel("Port:"), portField,
-                new JLabel("Kimlik:"), idField, connectButton), BorderLayout.NORTH);
+                new JLabel("Kimlik:"), idField,
+                new JLabel("Bağlantı:"), typeBox, connectButton), BorderLayout.NORTH);
         frame.add(new JScrollPane(chatArea), BorderLayout.CENTER);
         frame.add(bottom, BorderLayout.SOUTH);
 
@@ -178,6 +185,7 @@ public class ClientWindow implements ClientListener {
         findButton.setEnabled(offline);
         portField.setEnabled(offline);
         idField.setEnabled(offline);
+        typeBox.setEnabled(offline);                        // tür sadece bağlanmadan önce seçilir
         connectButton.setEnabled(!busy);
         connectButton.setText(connected ? "Çık" : "Bağlan");
 
@@ -241,10 +249,23 @@ public class ClientWindow implements ClientListener {
                 + (found.size() > 1 ? "  (adres listesinden seç)" : ""));
     }
 
+    // Listedeki sıraya göre anahtar yöntemi , Şifresiz için null
+    static Method methodAt(int index) {
+        return switch (index) {
+            case 0 -> Method.RSA_2048;
+            case 1 -> Method.DH_2048;
+            case 2 -> Method.ECDH;
+            case 3 -> Method.ML_KEM_768;
+            default -> null;
+        };
+    }
+
     private void connect() {
         String host = hostBox.getEditor().getItem().toString().strip();
         String id = idField.getText().strip();
         int port = readPort();
+        String type = (String) typeBox.getSelectedItem();
+        Method method = methodAt(typeBox.getSelectedIndex());
         if (host.isEmpty() || id.isEmpty() || port == -1) {
             write("Adres ve kimlik boş olamaz , port 1-65535 arasında olmalı.");
             return;
@@ -254,17 +275,17 @@ public class ClientWindow implements ClientListener {
         refresh("Bağlanıyor...");
         network.execute(() -> {
             try {
-                client.connect(host, port, id);
-                write("Bağlandı. Kimliğin: " + client.getClientId());
+                client.connect(host, port, id, method);
+                write("Bağlandı. Kimliğin: " + client.getClientId() + " , bağlantı: " + type);
             } catch (ProtocolException e) {
-                write("Kayıt reddedildi: " + explain(e.getMessage()));
+                write("Bağlantı reddedildi: " + explain(e.getMessage()));
             } catch (IOException | RuntimeException e) {
                 write("Bağlanılamadı , sunucu açık mı ve adres doğru mu bak. (" + e.getMessage() + ")");
             }
             SwingUtilities.invokeLater(() -> {
                 busy = false;
                 connected = client.isConnected();
-                refresh(connected ? "Bağlı: " + id : "Bağlı değil");
+                refresh(connected ? "Bağlı: " + id + " (" + type + ")" : "Bağlı değil");
                 if (connected) recipientField.requestFocusInWindow();       // imleç alıcı kutusuna geçer
             });
         });
@@ -361,8 +382,11 @@ public class ClientWindow implements ClientListener {
 
     // Uzun dosya adı Kaldır butonunu ekrandan taşırmasın
     private static String shortName(Path pdf) {
-        String name = pdf.getFileName().toString();
-        return name.length() <= 50 ? name : name.substring(0, 47) + "...";
+        return shorten(pdf.getFileName().toString());
+    }
+
+    private static String shorten(String text) {
+        return text.length() <= 50 ? text : text.substring(0, 47) + "...";
     }
 
     // PDF gittiyse ekten çıkar , gidemediyse ekli kalır
@@ -395,7 +419,7 @@ public class ClientWindow implements ClientListener {
             client.sendPdf(to, file);
             return true;
         } catch (ProtocolException e) {
-            // Nedenini onServerError zaten yazdı
+            // Nedenini onServerError ya da onPdfNotDelivered zaten yazdı
             write("PDF gönderimi durdu: " + file.getFileName());
         } catch (IllegalArgumentException e) {
             write("Geçersiz alıcı kimliği: " + to);
@@ -446,6 +470,43 @@ public class ClientWindow implements ClientListener {
         SwingUtilities.invokeLater(this::attachAgain);
     }
 
+    // Şifreli bağlantıda alıcı mesajı alınca gelir
+    @Override
+    public void onTextDelivered(String to, String text) {
+        write("   iletildi -> " + to + ": " + shorten(text));
+    }
+
+    @Override
+    public void onTextFailed(String to, String text, String code) {
+        write("   İLETİLMEDİ -> " + to + ": " + shorten(text) + "  (" + explain(code) + ")");
+    }
+
+    // Şifreli bağlantıda alıcı PDF i kaydedince gelir
+    @Override
+    public void onPdfDelivered(String to, Path file) {
+        write("   PDF iletildi -> " + to + ": " + file.getFileName());
+        SwingUtilities.invokeLater(() -> {
+            if (lastPdf == file) lastPdf = null;            // sonraki hata bu PDF i geri eklemesin
+        });
+    }
+
+    @Override
+    public void onPdfNotDelivered(String to, Path file, String code) {
+        write("   PDF İLETİLMEDİ -> " + to + ": " + file.getFileName() + "  (" + explain(code) + ")");
+        SwingUtilities.invokeLater(() -> keepPdf(file));
+    }
+
+    // İletilemeyen PDF ekli kalır , kullanıcı isterse tekrar yollar
+    // == bilerek kullanıldı , aynı dosya yeniden seçildiyse o ayrı bir gönderimdir
+    private void keepPdf(Path file) {
+        if (pdfGoing && attachedPdf == file) {
+            errorArrived = true;                            // gerisini pdfFinished yapar
+        } else if (attachedPdf == null) {
+            lastPdf = file;
+            attachAgain();
+        }
+    }
+
     // Kaydedilen dosyanın tam yerini gösteriyo
     @Override
     public void onPdfReceived(String from, Path file) {
@@ -470,12 +531,20 @@ public class ClientWindow implements ClientListener {
     }
 
     // Sık görülen sunucu kodlarının Türkçesi , diğerleri olduğu gibi yazılıyor
-    private static String explain(String code) {
+    static String explain(String code) {
         return switch (code) {
             case "ID_ALREADY_USED" -> "Bu kimlik kullanılıyor , başka kimlik seç.";
             case "INVALID_CLIENT_ID" -> "Kimlik geçersiz. Harf , rakam , - ve _ olur , en fazla 32 karakter.";
             case "RECIPIENT_NOT_AVAILABLE" -> "Alıcı şu an bağlı değil.";
             case "RECIPIENT_FILE_NOT_SUPPORTED" -> "Alıcının programı PDF desteklemiyor.";
+            case "MODE_MISMATCH" -> "Bağlantı türü sunucuyla uyuşmuyor. Sunucu şifresiz açıldıysa Şifresiz , değilse RSA , DH , ECDH ya da ML-KEM seç.";
+            case "UNSUPPORTED_KEY_METHOD" -> "Sunucu bu anahtar yöntemini desteklemiyor.";
+            case "KEY_EXCHANGE_FAILED" -> "Anahtar değişimi başarısız oldu.";
+            case "KEY_CONFIRM_FAILED" -> "Anahtarlar iki tarafta aynı çıkmadı.";
+            case "INVALID_SECURE_RECORD" -> "Şifreli veri bozuk geldi.";
+            case "DELIVERY_TIMEOUT" -> "Alıcı 30 saniye içinde aldığını bildirmedi.";
+            case "DELIVERY_UNAVAILABLE" -> "Alıcının bağlantısı koptu , alıp almadığı bilinmiyor.";
+            case "INVALID_FILE_TRANSFER" -> "PDF sunucuya eksik ya da bozuk ulaştı.";
             case "FILE_TRANSFER_FAILED" -> "PDF alıcıya iletilemedi.";
             case "FORWARD_FAILED" -> "Alıcıya iletilemedi , bağlantısı kopmuş olabilir";
             default -> code;
