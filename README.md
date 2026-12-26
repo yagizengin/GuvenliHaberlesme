@@ -1,6 +1,6 @@
 # Güvenli Haberleşme
 
-Java ile yazılmış TCP sunucusu ve konsol istemcisi. Sunucu, güvenli modda her istemciyle ayrı bir oturum kurar. Gelen metin ve PDF'leri çözüp alıcı için yeniden şifreler.
+Java ile yazılmış TCP sunucusu ve istemcisi. İstemci pencereden ya da terminalden kullanılır . Sunucu , güvenli modda her istemciyle ayrı bir oturum açar . Gelen metin ve PDF'leri çözüp alıcı için yeniden şifreler .
 
 ## Kurulum
 
@@ -12,21 +12,48 @@ mvn -v
 mvn compile
 ```
 
-## Mevcut konsol istemcisiyle sohbet
+## İstemci
 
-Sunucu bilgisayarında TCP 1881 portunda şifresiz modu başlatın.
+Önce sunucuyu açın (aşağıdaki -Güvenli sunucu- bölümü) . İstemciler aynı bilgisayarda ya da aynı ağdaki başka bir bilgisayarda çalışabilir .
+
+| Bilgisayar | Çalışacak program |
+| --- | --- |
+| 1. bilgisayar | Sunucu (`Main`) |
+| 2. bilgisayar | İki istemci (`ClientWindow` ya da `ClientMain`) |
+
+Proje iki bilgisayarda da derlenmelidir. İstemcide sunucu bilgisayarının IP adresi yazılır . Bağlantı kurulamazsa sunucu bilgisayarının güvenlik duvarında TCP 1881 portuna izin verin .
+
+
+
+
+### Pencere (Swing)
 
 ```sh
-java -cp target/classes com.ktu.haberlesme.server.Main --mode=plain
+java -cp target/classes com.ktu.haberlesme.client.ClientWindow
 ```
 
-İkinci bilgisayarda projeyi aynı şekilde derleyin. İki ayrı terminalde aşağıdaki komutu çalıştırın.
+1. Sunucunun adresini yazın ya da "Sunucu bul" düğmesine basın. Port: 1881.
+2. Bir kimlik yazın. Her kullanıcının kimliği farklı olmalıdır.
+3. Bağlantı türünü seçin: RSA, DH, ECDH, ML-KEM ya da Şifresiz.
+4. Alıcının kimliğini yazıp mesaj ya da PDF gönderin.
+
+Şifreli bağlantıda mesaj veya PDF alıcıya ulaşınca "iletildi" yazar. Gelen PDF dosyaları kullanıcı klasöründeki `gelen-pdf` içine kaydedilir. Bu klasör pencereden değiştirilebilir.
+
+### Terminal
 
 ```sh
 java -cp target/classes com.ktu.haberlesme.client.ClientMain
 ```
 
-Sunucunun IP adresini ve portunu girin. Aynı makinede deniyorsanız `127.0.0.1` kullanabilirsiniz. İki farklı kullanıcı adı seçin. Mesaj göndermek için `alıcı|mesaj`, çıkmak için `/quit` yazın.
+Adres, port, kimlik ve bağlantı türü sorulur. Mesaj göndermek için `alıcı|mesaj`, çıkmak için `/quit` yazın. PDF yalnızca pencereden gönderilir.
+
+### Şifresiz mod
+
+Sunucuyu aşağıdaki komutla açın, istemcide "Şifresiz" seçin. İki tarafın modu aynı değilse bağlantı reddedilir.
+
+```sh
+java -cp target/classes com.ktu.haberlesme.server.Main --mode=plain
+```
 
 ## Güvenli sunucu
 
@@ -34,7 +61,7 @@ Sunucunun IP adresini ve portunu girin. Aynı makinede deniyorsanız `127.0.0.1`
 java -cp target/classes com.ktu.haberlesme.server.Main --mode=secure
 ```
 
-Sunucu varsayılan olarak güvenli modda başlar. Mevcut konsol istemcisi yalnızca şifresiz metin destekler.
+Sunucu varsayılan olarak güvenli modda başlar.
 
 Sunucu kimliği sertifikayla doğrulanmaz. Uygulamayı kontrollü bir ağda kullanın. Sunucu, güvenli modda doğrulanmış PDF'leri diske şifresiz kaydeder.
 
@@ -45,6 +72,14 @@ Sunucu kimliği sertifikayla doğrulanmaz. Uygulamayı kontrollü bir ağda kull
 | `-Dpdf.idleTimeoutMillis=120000` | Yarım PDF yüklemesinin boşta kalabileceği süreyi belirler. |
 
 JVM seçeneklerini `java` ile `-cp` arasına yazın. Sunucu metni ekrana yazar. Standart çıktıyı dosyaya yönlendirirseniz mesaj içeriği de kaydedilir.
+
+## Manuel AES
+
+AES-128 kütüphanesiz yazıldı : S-box , anahtar genişletme , tur işlemleri , CBC ve PKCS#7 .  Kodlar `src/main/java/com/ktu/haberlesme/aes` içindedir . Testler sonucu FIPS-197 örnekleriyle ve JDK AES ile karşılaştırır .
+
+```sh
+mvn "-Dtest=Aes*Test" test
+```
 
 ## Doğrulama
 
